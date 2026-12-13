@@ -6,6 +6,9 @@ Nodes
   check   runs a command in the folder; its arrows are labeled "pass" and "fail".
   choose  waits for the parallel branches that reach it, and you keep the best result.
   output  the end of the run.
+  knowledge  files and written rules every agent reads (rules, limits, facts): "files" (paths relative to the
+          graph file's folder, or absolute; a folder means the text files in it) and "text". No arrows. The
+          files are read once, when a run starts, and go into every agent's prompt on every turn.
 
 Arrows
   An agent with several arrows hands its result to one of them and decides which each time, like a lead
@@ -33,12 +36,15 @@ from pathlib import Path
 from . import core, keystore, providers, tools
 from .util import HUMAN, PACKAGE_DIR, SYSTEM, TurnError, now, one_line, read_json, say_line, tail, write_atomic
 
-NODE_TYPES = ("human", "agent", "check", "choose", "output")
+NODE_TYPES = ("human", "agent", "check", "choose", "output", "knowledge")
 CONTEXTS = ("inputs", "full")
 SENDS = ("one", "all")  # an agent's arrows: it picks one each time, or all fire at once (in parallel)
 NODE_ONLY_KEYS = {"id", "type", "task", "context", "x", "y", "label", "command", "tools", "sends"}
 LINK_DIRS = {"node_modules", ".venv", "venv"}  # dependency folders: shared into branch copies by a link
 NO_COPY = {".git", ".hg", ".svn", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox"}
+KNOWLEDGE_WARN = 20_000    # characters: every agent reads the knowledge base on every turn
+KNOWLEDGE_LIMIT = 120_000
+KNOWLEDGE_MAX_FILES = 100  # in one folder
 GRAPH_SETTINGS = {"max_turns": 30, "max_parallel": 3, "turn_timeout_seconds": 1800, "check_timeout_seconds": 600,
                   "history_full_messages": 30, "share_dependency_folders": True, "poll_seconds": 0.5}
 
@@ -80,8 +86,92 @@ def out_edges(graph, node_id):
     return [e for e in graph.get("edges", []) if e.get("from") == node_id]
 
 
-def problems(graph):
-    """(errors, warnings) for a graph. A graph with errors cannot run."""
+def knowledge_sources(graph, base=None):
+    """The knowledge base as [(node id, title, text)] in graph order, and the problems reading it. Relative paths
+    are read from base: the graph file's folder (default: the current folder)."""
+    base = Path(base) if base else Path.cwd()
+    parts, errors = [], []
+    for n in graph.get("nodes") or []:
+        if not isinstance(n, dict) or n.get("type") != "knowledge":
+            continue
+        nid, files, text = n.get("id"), n.get("files", []), n.get("text")
+        if not isinstance(files, list) or not all(isinstance(f, str) and f.strip() for f in files):
+            errors.append(f"node {nid!r}: files must be a list of file or folder paths")
+            continue
+        if text is not None and not isinstance(text, str):
+            errors.append(f"node {nid!r}: text must be text")
+            continue
+        if not files and not (text or "").strip():
+            errors.append(f"node {nid!r}: add files to the knowledge base, or write the rules in it")
+            continue
+        if (text or "").strip():
+            parts.append((nid, f"written in the graph ({nid})", text.strip()))
+        for f in files:
+            path = Path(os.path.expanduser(f.strip()))
+            where = path if path.is_absolute() else base / path
+            if where.is_dir():
+                found = sorted(x for x in where.rglob("*") if x.is_file() and not any(
+                    part.startswith(".") or part in NO_COPY or part in LINK_DIRS for part in x.relative_to(where).parts))
+                if not found:
+                    errors.append(f"node {nid!r}: the folder {f} holds no files")
+                    continue
+                if len(found) > KNOWLEDGE_MAX_FILES:
+                    errors.append(f"node {nid!r}: the folder {f} holds {len(found)} files; give the ones that matter "
+                                  f"(at most {KNOWLEDGE_MAX_FILES})")
+                    continue
+                items = [(x, f"{f.strip().rstrip('/' + chr(92))}/{x.relative_to(where).as_posix()}") for x in found]
+            elif where.is_file():
+                items = [(where, f.strip())]
+            else:
+                errors.append(f"node {nid!r}: there is no file or folder {f}"
+                              + ("" if path.is_absolute() else " (paths are read from the graph file's folder)"))
+                continue
+            for item, title in items:
+                try:
+                    data = item.read_bytes()
+                except OSError as e:
+                    errors.append(f"node {nid!r}: cannot read {title}: {e.strerror or e}")
+                    continue
+                try:
+                    body = None if b"\0" in data[:8192] else data.decode("utf-8-sig").strip()
+                except UnicodeDecodeError:
+                    body = None
+                if body is None:
+                    errors.append(f"node {nid!r}: {title} is not a text file (save it as .md or .txt)")
+                    continue
+                parts.append((nid, title, body))
+    return parts, errors
+
+
+def knowledge_problems(graph, base=None):
+    """(errors, warnings) about the knowledge base: files that cannot be read, its size, and keys in it."""
+    parts, errors = knowledge_sources(graph, base)
+    warnings = []
+    size = sum(len(t) for _, _, t in parts)
+    if size > KNOWLEDGE_LIMIT:
+        errors.append(f"the knowledge base holds {size:,} characters; the limit is {KNOWLEDGE_LIMIT:,}, "
+                      "because every agent reads all of it on every turn")
+    elif size > KNOWLEDGE_WARN:
+        warnings.append(f"every agent reads the knowledge base's {size:,} characters on every turn, "
+                        "which uses your plan limits faster")
+    secret = [title for _, title, t in parts if keystore.looks_secret(t)]
+    if secret:
+        errors.append(f"{', '.join(secret)} in the knowledge base looks like it holds a key or token; take it out, "
+                      "because every agent would read it")
+    return errors, warnings
+
+
+def knowledge_text(parts):
+    """The knowledge base as the prompt section every agent gets."""
+    if not parts:
+        return ""
+    return ("KNOWLEDGE BASE\nThe human's rules, limits and facts for the whole team. Follow them in everything you do.\n\n"
+            + "\n\n".join(f"--- {title} ---\n{text}" for _, title, text in parts))
+
+
+def problems(graph, base=None):
+    """(errors, warnings) for a graph. A graph with errors cannot run. base: the folder the knowledge base's
+    relative paths are read from (the graph file's folder)."""
     errors, warnings = [], []
     nodes = graph.get("nodes")
     edges = graph.get("edges")
@@ -146,6 +236,9 @@ def problems(graph):
         if a not in ids or b not in ids:
             errors.append(f"arrow {a} -> {b}: both ends must be nodes in the graph")
             continue
+        if "knowledge" in (ids[a]["type"], ids[b]["type"]):
+            errors.append(f"arrow {a} -> {b}: a knowledge base takes no arrows; every agent reads it")
+            continue
         if a == b:
             errors.append(f"arrow {a} -> {b}: a node cannot send to itself")
         if ids[b]["type"] == "human":
@@ -161,6 +254,10 @@ def problems(graph):
         if (a, b) in seen_pairs:
             errors.append(f"two arrows go from {a} to {b}")
         seen_pairs.add((a, b))
+    if "knowledge" in kinds:
+        more, notes = knowledge_problems(graph, base)
+        errors.extend(more)
+        warnings.extend(notes)
     if errors:
         return errors, warnings
 
@@ -182,15 +279,15 @@ def problems(graph):
                 reach.add(e["to"])
                 todo.append(e["to"])
     for nid in ids:
-        if nid not in reach:
+        if nid not in reach and ids[nid]["type"] != "knowledge":
             warnings.append(f"{nid} cannot be reached from the human node")
     if not any(ids[n]["type"] == "output" for n in reach):
         errors.append("no path leads from the human node to an output node")
     return errors, warnings
 
 
-def check_graph(graph):
-    errors, _ = problems(graph)
+def check_graph(graph, base=None):
+    errors, _ = problems(graph, base)
     if errors:
         raise ValueError("; ".join(errors))
 
@@ -200,7 +297,10 @@ def describe(graph):
     lines = []
     for n in graph["nodes"]:
         what = {"human": "you (the goal starts here)", "check": f"check: {n.get('command')}",
-                "choose": "you keep the best of the parallel results", "output": "end of the run"}.get(n["type"])
+                "choose": "you keep the best of the parallel results", "output": "end of the run",
+                "knowledge": one_line("knowledge base, every agent reads it: " + (", ".join(
+                    (["rules written here"] if str(n.get("text") or "").strip() else []) + list(n.get("files") or []))
+                    or "empty"), 100)}.get(n["type"])
         if n["type"] == "agent":
             what = f"{n['provider']}{', ' + n['model'] if n.get('model') else ''}: {one_line(n.get('task'), 70)}"
             if n.get("tools"):
@@ -320,7 +420,7 @@ YOUR TASK
 {task}
 
 THE GOAL OF THE WHOLE RUN
-{goal}
+{goal}{knowledge}
 
 YOUR FOLDER
 Your current working directory is your working folder. Keep all work inside it.{folder_note}{tools}
@@ -470,9 +570,11 @@ def log_err(text):
     print(text, file=sys.stderr, flush=True)  # stdout may be --json
 
 
-def create_graph_run(goal, graph, settings=None, name=None, workspace=None):
-    """Make a graph run: check the graph, download its agents' tools, post the goal."""
-    check_graph(graph)
+def create_graph_run(goal, graph, settings=None, name=None, workspace=None, base=None):
+    """Make a graph run: check the graph, read its knowledge base, download its agents' tools, post the goal.
+    base: the folder the knowledge base's relative paths are read from (the graph file's folder)."""
+    check_graph(graph, base)
+    parts, _ = knowledge_sources(graph, base)
     wanted = tools.collect(graph)
     run_dir, workspace = core.new_run_dir(goal, name, workspace)
     try:
@@ -485,7 +587,9 @@ def create_graph_run(goal, graph, settings=None, name=None, workspace=None):
     merged.update(settings or {})
     meta = {"goal": goal, "created": now(), "kind": "graph", "graph": graph, "team": agent_seats(graph),
             "settings": merged, "check_command": None, "workspace": str(workspace) if workspace else None,
-            "tools": infos}
+            "tools": infos, "knowledge": [{"node": nid, "source": title, "chars": len(text)} for nid, title, text in parts]}
+    if parts:  # read once: the run keeps this copy, so edits to the files (by you or an agent) do not change it
+        write_atomic(run_dir / "knowledge.md", knowledge_text(parts) + "\n")
     write_atomic(run_dir / "run.json", json.dumps(meta, indent=2))
     starts = [e["to"] for e in out_edges(graph, HUMAN)]
     core.Chat(run_dir).append(HUMAN, starts, "continue", goal, branch="")
@@ -513,6 +617,8 @@ class GraphRun:
         self.state = state
         self._saved = None
         self.tool_lock = threading.Lock()  # two agents may need the same deleted tool at once
+        known = self.run_dir / "knowledge.md"
+        self.knowledge = known.read_text(encoding="utf-8").strip() if known.is_file() else ""
 
     # ---- bookkeeping
 
@@ -772,6 +878,7 @@ class GraphRun:
         can_run = kind not in providers.NO_TOOL_KINDS
         prompt = PROMPT.format(
             node=act["node"], task=node.get("task", "").strip(), goal=self.chat.read()[0]["content"],
+            knowledge=f"\n\n{self.knowledge}" if self.knowledge else "",
             folder_note=note, tools=tools.prompt_section(self.run_dir, mine_tools, can_run), history_title=title, history=render(mine, self.settings["history_full_messages"]),
             routes=route_text, shape=shape,
             outcome_rule='\n- "outcome": which way your message goes (see WHERE YOUR RESULT GOES).' if labels else "")

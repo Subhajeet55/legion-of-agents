@@ -68,7 +68,8 @@
               "agent",
               "check",
               "choose",
-              "output"
+              "output",
+              "knowledge"
             ]
           },
           "provider": {
@@ -98,6 +99,17 @@
               "full"
             ],
             "description": "inputs: only the messages sent to it and its own replies. full: the whole run on its line of work."
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Knowledge nodes: files and folders every agent reads (rules, limits, facts). Paths are read from the graph file's folder, or are absolute; a folder means the text files in it. Read once, when a run starts."
+          },
+          "text": {
+            "type": "string",
+            "description": "Knowledge nodes: rules written in the graph itself, which every agent reads."
           },
           "sends": {
             "enum": [

@@ -268,6 +268,25 @@ class Sharing(Env):
         del os.environ["LEGION_GITHUB_TOKEN"]  # opening needs no sign-in
         share.open_shared(info["id"], output=self.dir / "plain.legion.json")
 
+    def test_a_knowledge_base_shares_file_names_only(self):
+        (self.dir / "RULES.md").write_text("Our secret house rules.", encoding="utf-8")
+        outside = self.dir / "elsewhere" / "limits.md"
+        outside.parent.mkdir()
+        outside.write_text("At most 200 lines.", encoding="utf-8")
+        g = json.loads(self.file.read_text(encoding="utf-8"))
+        g["nodes"].append({"id": "rules", "type": "knowledge", "files": ["RULES.md", str(outside)], "text": "Be brief."})
+        self.file.write_text(json.dumps(g), encoding="utf-8")
+        info = share.share(self.file)
+        self.assertIn("files were not uploaded, only their names (RULES.md, limits.md)", info["note"])
+        uploaded = json.dumps(self.gh.gists[info["id"]]["files"])
+        self.assertNotIn("secret house rules", uploaded)
+        self.assertNotIn("elsewhere", uploaded)  # no folder of yours
+        self.assertIn("Be brief.", uploaded)  # rules written in the graph travel with it
+        os.environ["LEGION_GITHUB_TOKEN"] = "tok-other"
+        got = share.open_shared(info["url"], folder=self.dir / "theirs")
+        self.assertEqual(got["knowledge"], [{"node": "rules", "file": "RULES.md"}, {"node": "rules", "file": "limits.md"}])
+        self.assertTrue(any("no file or folder RULES.md" in x for x in got["errors"]))  # they add their own copies
+
     def test_risky_settings_are_removed_from_graphs_of_others(self):
         g = graph.load_template("review-loop")
         agent = next(n for n in g["nodes"] if n["type"] == "agent")

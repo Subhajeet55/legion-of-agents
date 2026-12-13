@@ -32,6 +32,22 @@ RISKY_KEYS = ("exe", "extra_args", "permission_mode", "allowed_tools", "disallow
               "settings", "host", "base_url", "headers", "api_key_env", "key", "extra_body")
 
 
+OUTSIDE_RE = re.compile(r"^(?:[A-Za-z]:|[\\/]|~)|(?:^|[\\/])\.\.(?:[\\/]|$)")
+
+
+def shareable(g):
+    """The copy of a graph that is uploaded. The knowledge base's files are not uploaded, only their names, and a
+    path that leads outside the graph's folder becomes its bare file name, so no folder of yours is in the gist.
+    Returns (copy, the file names)."""
+    out, names = json.loads(json.dumps(g)), []
+    for n in out.get("nodes") or []:
+        if isinstance(n, dict) and n.get("type") == "knowledge" and isinstance(n.get("files"), list):
+            n["files"] = [re.split(r"[\\/]", f.rstrip("\\/"))[-1] if isinstance(f, str) and OUTSIDE_RE.search(f) else f
+                          for f in n["files"]]
+            names += [f for f in n["files"] if isinstance(f, str)]
+    return out, names
+
+
 class ShareError(ValueError):
     pass
 
@@ -172,9 +188,10 @@ def share(path, public=False, tok=None):
         g = graph.load_graph(path)
     except ValueError as e:
         raise ShareError(str(e))
-    errors, _ = graph.problems(g)
+    errors, _ = graph.problems(g, path.parent)
     if errors:
         raise ShareError("fix the graph first: " + "; ".join(errors))
+    g, kept_out = shareable(g)
     if not tok:
         tok, _ = token()
     if not tok:
@@ -208,9 +225,15 @@ def share(path, public=False, tok=None):
             "file": fname, "owner": login, "name": name}
     index[str(path)] = dict({k: info[k] for k in ("id", "url", "public", "file")}, login=login)
     write_atomic(shared_index_path(), json.dumps(index, indent=2))
+    notes = []
+    if kept_out:
+        notes.append(f"the knowledge base's files were not uploaded, only their names ({', '.join(kept_out)}): "
+                     "whoever opens the graph puts their own copies next to it")
     if prev and not updated and bool(prev.get("public")) != bool(public):
-        info["note"] = (f"GitHub cannot change whether a gist is public, so this is a new link; the old one "
-                        f"({prev.get('url')}) still works until you delete it on GitHub")
+        notes.append(f"GitHub cannot change whether a gist is public, so this is a new link; the old one "
+                     f"({prev.get('url')}) still works until you delete it on GitHub")
+    if notes:
+        info["note"] = "; ".join(notes)
     return info
 
 
@@ -252,10 +275,12 @@ def strip_risky(g):
 
 def review(g):
     """What a graph from someone else would do on this computer, for the user to read before running it."""
-    out = {"commands": [], "tools": [], "api_key": [], "risky": []}
+    out = {"commands": [], "tools": [], "api_key": [], "risky": [], "knowledge": []}
     for n in g.get("nodes") or []:
         if not isinstance(n, dict):
             continue
+        if n.get("type") == "knowledge":
+            out["knowledge"] += [{"node": n.get("id"), "file": f} for f in n.get("files") or [] if isinstance(f, str)]
         if n.get("type") == "check" and n.get("command"):
             out["commands"].append({"node": n.get("id"), "command": n["command"]})
         if n.get("type") == "agent":
@@ -274,7 +299,7 @@ def open_shared(link, output=None, keep_settings=False, force=False, folder=None
         raise ShareError(f"{out} already exists; choose another file with -o, or add --force to replace it")
     out.parent.mkdir(parents=True, exist_ok=True)
     write_atomic(out, json.dumps(g, indent=2) + "\n")
-    errors, warnings = graph.problems(g)
+    errors, warnings = graph.problems(g, out.parent)
     return {"path": str(out), **info, "name": g.get("name"), "removed": removed, **review(g),
             "errors": errors, "warnings": warnings}
 

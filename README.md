@@ -86,7 +86,7 @@ legion start "Add a slugify helper with tests" --graph best.legion.json --here
 
 In VS Code you draw it: **Legion: New Graph** opens a `.legion.json` file in a canvas where you add nodes, drag arrows between them, and write each agent's task in a side panel.
 
-A graph has five kinds of node:
+A graph has six kinds of node:
 
 | Node | What it does |
 |---|---|
@@ -95,6 +95,7 @@ A graph has five kinds of node:
 | **check** | Runs a command in the folder, such as your tests. Exit code 0 follows its `pass` arrows, anything else its `fail` arrows. With no `fail` arrow, the work goes back to whoever sent it. |
 | **choose** | Waits for parallel branches, and you keep the best result. |
 | **output** | The end of the run. |
+| **knowledge** | Files and written rules that every agent reads: your rules, limits and facts. It takes no arrows. See [Knowledge base](#knowledge-base). |
 
 Arrows decide where work goes:
 
@@ -121,6 +122,23 @@ A small graph file:
   ]
 }
 ```
+
+### Knowledge base
+
+A knowledge node holds what the whole team must know: coding rules, limits, the project's facts. Every agent gets it in its prompt, on every turn, so it does not need an arrow.
+
+```json
+{"id": "rules", "type": "knowledge", "files": ["RULES.md", "docs/limits.md", "docs/team"],
+ "text": "Use Python 3.12 and the standard library only."}
+```
+
+- **`files`** are text files (`.md`, `.txt`, `.json`, code), read from the graph file's folder, or given with a full path. A folder means the text files in it, skipping hidden folders and `node_modules`. **`text`** is rules you write in the graph itself.
+- **They are read once, when the run starts.** The run keeps that copy in its folder (`knowledge.md`, which shows exactly what the agents read), so changing a file during a run, whether you do it or an agent does, changes nothing until the next run.
+- **Agents are told to follow it** in everything they do. Above 20,000 characters you get a warning, because every agent reads all of it on every turn, which uses your plan limits faster. Above 120,000 characters the graph cannot run.
+- **It is checked like the rest of the graph:** a missing file, a file that is not text (a PDF or an image), or a file that looks like it holds a key or token stops the run before any model is called.
+- **Sharing a graph uploads the written rules, but only the names of the files**, never their contents or the folders they are in. Whoever opens the graph puts their own copies next to it.
+
+In VS Code, **+ Knowledge** adds the node. In its panel, **Add files…** and **Add a folder…** open VS Code's own file picker, and **Rules written here** takes the text.
 
 ### Tools from GitHub
 

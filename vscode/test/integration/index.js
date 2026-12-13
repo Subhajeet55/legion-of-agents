@@ -188,6 +188,29 @@ exports.run = async function run() {
       await waitFor(() => entry.problems && entry.problems.errors && !entry.problems.errors.length, 30000, 'the problem to clear');
     }],
 
+    ['a knowledge base gets files from the picker, and the check reads them from the graph\'s folder', async () => {
+      const entry = api.graphEditors.get(vscode.Uri.file(graphFile).toString());
+      const before = entry.document.getText();
+      const g = JSON.parse(before);
+      g.nodes.push({ id: 'rules', type: 'knowledge', files: [], x: 40, y: 400 });
+      await entry.receive({ type: 'edit', text: `${JSON.stringify(g, null, 2)}\n` });
+      const empty = await waitFor(() => entry.problems && entry.problems.errors && entry.problems.errors.length && entry.problems,
+        30000, 'the check to see the empty knowledge base');
+      assert.ok(empty.errors.some((t) => /add files to the knowledge base/.test(t)), empty.errors.join('; '));
+      fs.mkdirSync(path.join(project, 'team'), { recursive: true });
+      fs.writeFileSync(path.join(project, 'team', 'RULES.md'), 'Use Python 3.12.\n');
+      await entry.receive({ type: 'pickKnowledge', node: 'rules', paths: [path.join(project, 'team', 'RULES.md')] });
+      await waitFor(() => /"team\/RULES\.md"/.test(entry.document.getText()), 10000, 'the picked file to reach the graph file');
+      const kb = JSON.parse(entry.document.getText()).nodes.find((n) => n.id === 'rules');
+      assert.deepStrictEqual(kb.files, ['team/RULES.md']); // relative to the graph file's folder
+      await waitFor(() => entry.problems && entry.problems.errors && !entry.problems.errors.length, 30000,
+        'the check to find the file next to the graph (not in the temp folder it checks from)');
+      const edit = new vscode.WorkspaceEdit();
+      edit.replace(entry.document.uri, new vscode.Range(0, 0, entry.document.lineCount, 0), before);
+      await vscode.workspace.applyEdit(edit);
+      await entry.document.save();
+    }],
+
     ['API keys are saved through stdin, listed without their values, and removed', async () => {
       const saved = await vscode.commands.executeCommand('legion.saveKey', { name: 'openrouter', value: 'sk-or-v1-integration' });
       assert.ok(saved && saved.saved, 'the key was not saved (see the error message)');
