@@ -35,6 +35,8 @@ h1 {
 .seats { display: flex; flex-wrap: wrap; gap: 6px 14px; }
 .seat { display: inline-flex; align-items: center; gap: 5px; }
 .swatch { width: 8px; height: 8px; border-radius: 50%; background: var(--seat); }
+.seat .model { color: var(--vscode-foreground); }
+.head .model { font-size: 0.85em; }
 .meta { font-size: 0.9em; overflow-wrap: anywhere; }
 .actions { display: flex; gap: 6px; flex-wrap: wrap; }
 

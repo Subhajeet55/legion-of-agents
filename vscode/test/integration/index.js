@@ -16,7 +16,9 @@ function fakeModels(respond) {
       req.on('data', (c) => { body += c; });
       req.on('end', async () => {
         const reply = await respond(JSON.parse(body));
-        const data = JSON.stringify({ choices: [{ message: { role: 'assistant', content: JSON.stringify(reply) } }] });
+        // Like a real API, it names the model that answered: here a dated version of the one asked for.
+        const data = JSON.stringify({ model: `${JSON.parse(body).model}-0601`,
+          choices: [{ message: { role: 'assistant', content: JSON.stringify(reply) } }] });
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(data);
       });
@@ -122,9 +124,16 @@ exports.run = async function run() {
       const panel = api.panels.get(runId);
       await waitFor(() => panel.lastPayload && panel.lastPayload.state.key === 'finished', 5000, 'the panel to show it finished');
       assert.strictEqual(panel.lastPayload.messages.length, 4);
+      // Which model each agent used: on its seat, on each message it wrote, and in the runs list.
+      assert.deepStrictEqual(panel.lastPayload.run.team.map((s) => s.modelText), ['builder-model-0601', 'reviewer-model-0601']);
+      assert.deepStrictEqual(panel.lastPayload.messages.map((m) => m.modelText || null),
+        [null, 'builder-model-0601', 'reviewer-model-0601', null]);
       const runs = api.runsProvider.getChildren();
       assert.strictEqual(runs[0].id, runId);
-      assert.match(api.runsProvider.getTreeItem(runs[0]).description, /^finished · 2 turns$/);
+      const item = api.runsProvider.getTreeItem(runs[0]);
+      assert.match(item.description, /^finished · 2 turns$/);
+      const tip = item.tooltip.value.replace(/&nbsp;/g, ' ').replace(/\\(.)/g, '$1'); // appendText escapes markdown
+      assert.match(tip, /builder \(openai-compatible, builder-model-0601\)/);
     }],
 
     ['a message reopens the finished run and the watcher answers it', async () => {
@@ -161,6 +170,7 @@ exports.run = async function run() {
 
     ['New Graph writes a built-in graph and opens it in the graph editor', async () => {
       const file = path.join(project, 'loop.legion.json');
+      fs.writeFileSync(path.join(home, 'models.json'), JSON.stringify({ gemini: 'Gemini 4 Hydrogen (High)', claude: 'claude-opus-5-5' }));
       const made = await vscode.commands.executeCommand('legion.newGraph', { template: 'review-loop', file });
       assert.strictEqual(made, file);
       const entry = await waitFor(() => api.graphEditors.get(vscode.Uri.file(file).toString()), 15000, 'the graph editor to open');
@@ -169,6 +179,9 @@ exports.run = async function run() {
       assert.strictEqual(tab.input.viewType, 'legion.graphEditor');
       const problems = await waitFor(() => entry.problems, 30000, 'the graph check');
       assert.deepStrictEqual(problems, { errors: [], warnings: [] });
+      // The editor learns the model each provider uses for a node that sets none (its settings can name another).
+      const defaults = await waitFor(() => entry.defaults, 15000, 'the provider defaults');
+      assert.deepStrictEqual(defaults.gemini, { id: 'Gemini 4 Hydrogen (High)', label: 'Gemini 4 Hydrogen (High)' });
       graphFile = file;
     }],
 

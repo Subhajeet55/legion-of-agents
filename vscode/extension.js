@@ -400,7 +400,9 @@ async function newGraphCommand(args = {}) {
 async function providersCommand() {
   const status = await providerStatus(true);
   const choice = await pick(Object.keys(status).map((k) => ({
-    label: `${STATE_ICON[status[k].state] || ''} ${k}`, description: STATE_TEXT[status[k].state] || status[k].state,
+    label: `${STATE_ICON[status[k].state] || ''} ${k}`,
+    description: (STATE_TEXT[status[k].state] || status[k].state)
+      + (status[k].default_model ? ` · default model: ${lib.modelLabel(status[k].default_model)}` : ''),
     detail: status[k].state === 'ready' ? status[k].detail : status[k].setup, key: k })),
   { title: 'Legion: providers (choose one that is not ready to set it up)' });
   const k = choice.key;
@@ -638,7 +640,7 @@ class RunsProvider {
     const tip = new vscode.MarkdownString();
     tip.appendText(run.goal);
     tip.appendMarkdown('\n\n---\n\n');
-    const who = run.team.map((s) => `${s.name} (${s.provider}${s.model ? `, ${s.model}` : ''})`).join(', ');
+    const who = run.team.map((s) => `${s.name} (${s.provider}, ${s.modelText || s.model || 'default model'})`).join(', ');
     tip.appendText(run.kind === 'graph' ? `Graph: ${run.graphName}\nAgents: ${who}\n` : `Team: ${who}\n`);
     tip.appendText(`Folder: ${run.workspace}\n${run.kind === 'graph' ? '' : `Check: ${run.checkCommand || 'none'}\n`}Run: ${run.id}`);
     item.tooltip = tip;
@@ -803,6 +805,9 @@ class GraphEditor {
         if (m.type === 'ready') {
           sendDocument();
           check();
+          const defaults = lib.knownDefaults(); // the model each provider uses when a node sets none
+          entry.defaults = Object.fromEntries(Object.entries(defaults).map(([p, id]) => [p, { id: String(id), label: lib.modelLabel(id) }]));
+          post({ type: 'defaults', defaults: entry.defaults });
           const status = providerCache ? providerCache.data : await cliQuiet(['providers', '--json'], { json: true, timeout: 60000 });
           if (status && !status.error) {
             if (!providerCache) providerCache = { time: Date.now(), data: status };

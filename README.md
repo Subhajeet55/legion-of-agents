@@ -136,6 +136,7 @@ The graph editor opens with this team:
 
 - **lead** shows **picks 1 of 3**: each time a result comes back, it decides who works next.
 - **builder** and **tester** show **reports back**: they have no arrow out, so their result goes back to lead.
+- Under each name are the agent's provider and model. An agent with no model set shows its provider's default, for example **claude · Opus 5.5 (default)**, once Legion knows it (see [Which model each agent uses](#which-model-each-agent-uses)).
 - Drag a node to move it. Click a node or an arrow to see its settings in the panel on the right.
 
 ### Step 5: Choose a model for each agent
@@ -143,7 +144,7 @@ The graph editor opens with this team:
 Click **lead**. In the panel on the right:
 
 - **Model provider** is the program that runs this agent. The list shows which providers are ready.
-- **Model**: leave it empty for the provider's default, or pick one from the list.
+- **Model**: leave it empty for the provider's default, or pick one from the list. The empty box names the default when Legion knows it.
 - **Task** says what this agent does. The template's tasks already fit this tutorial, so read them but leave them as they are.
 
 ![The lead's panel: Model provider claude (ready), Model left empty for claude's default, Signs in with your subscription, and its task](docs/tutorial/step5-lead-panel.png)
@@ -178,7 +179,8 @@ Now look at the toolbar. It should say **Ready to run**. If it says there are pr
 
 A chat panel opens, and the run's log opens in a terminal at the bottom.
 
-- Each message shows who sent it, who it is for, and what it says. Each agent has its own color.
+- Each message shows who sent it, the model that wrote it, who it is for, and what it says. Each agent has its own color.
+- The top of the panel lists the agents with their provider and model, for example **lead** claude · Opus 5.5. Hover over one to see the model's full name and where Legion learned it.
 - You will see lead hand a task to builder, builder report back, lead hand a test task to tester, and so on, until lead sends the finished work to output.
 - The badge at the top says what is happening, for example *tester is working*. A turn usually takes from 20 seconds to a minute or two.
 - **Show log** opens the terminal with every step. **Stop** stops the run. **Resume** continues a stopped run.
@@ -337,6 +339,20 @@ Leave out the model to use that CLI's own default. Leave out the role and you ge
 
 `legion models <provider>` lists the models you can use.
 
+### Which model each agent uses
+
+Every agent message in the chat records the model that wrote it, as its CLI reports it:
+
+- Claude names the model in its result.
+- Codex prints it before it starts.
+- Copilot names it in its events, including the model its auto mode chose.
+- Gemini's `agy` names it only in its log. Legion has agy write that log to a temporary file and deletes the file once it has read the model, because the log also names your account.
+- Chat APIs (OpenRouter, Ollama, OpenAI-compatible) return it with each answer. OpenRouter's auto router returns the model it picked.
+
+The chat panel shows the model on each message and next to each agent's name, the runs list shows it in each run's tooltip, and `legion show` prints it after the sender.
+
+A seat with no model set uses its CLI's default. `legion providers`, `legion team`, `legion models <provider>`, **Check Providers** and the graph editor name that default: the model the CLI's own settings name (`model` in `~/.codex/config.toml`; `model` in `~/.claude/settings.json`, or `ANTHROPIC_MODEL`), or else the model Legion saw that provider use on its last turn with no model set, kept in `~/.legion/models.json`. Until a provider's first turn, its default may be unknown; then it says *default model*.
+
 ## Providers
 
 | Provider | What it runs | What you need | Free account? |
@@ -451,10 +467,10 @@ Each run is a folder in `~/.legion/runs/`:
 A message:
 
 ```json
-{"id": 7, "from": "claude", "to": "codex", "status": "continue", "content": "Parser done; test_parser.py passes. Please review.", "ts": "2026-12-12T10:31:04+05:30"}
+{"id": 7, "from": "claude", "to": "codex", "status": "continue", "content": "Parser done; test_parser.py passes. Please review.", "ts": "2026-12-12T10:31:04+05:30", "model": "claude-opus-5-5"}
 ```
 
-An agent writes only `to`, `status` and `content`; the watcher adds `id`, `from` and `ts`. Every provider is held to this shape by its own structured-output option, and the watcher checks it again. A reply that still does not fit gets one retry, and then the run pauses for you.
+An agent writes only `to`, `status` and `content`; the watcher adds `id`, `from`, `ts` and `model` (the model that wrote it). Every provider is held to this shape by its own structured-output option, and the watcher checks it again. A reply that still does not fit gets one retry, and then the run pauses for you.
 
 `status` is one of:
 

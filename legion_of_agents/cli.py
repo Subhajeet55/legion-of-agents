@@ -105,8 +105,11 @@ def print_team(team, settings=None, title="Team"):
         role = core.role_text(s.get("role")).splitlines()[0].split(":")[0]
         name = bold(f"{s['name']:<14}")  # pad first, so bold does not upset the columns
         how = " (API key)" if s.get("auth") == "api-key" else ""
-        print(f"  {i}. {name} {providers.canonical(s['provider']) + how:<18} "
-              f"{(s.get('model') or 'default model'):<38} {role}{first}")
+        model = s.get("model")
+        if not model:
+            known = default_text(providers.canonical(s["provider"])).split(",")[0]
+            model = f"default ({known})" if known else "default model"
+        print(f"  {i}. {name} {providers.canonical(s['provider']) + how:<18} {model:<38} {role}{first}")
     if settings:
         print(dim(f"  max {settings['max_turns']} turns, {settings['turn_timeout_seconds']}s per turn, "
                   f"check: {settings.get('check_command') or 'none'}"))
@@ -114,10 +117,22 @@ def print_team(team, settings=None, title="Team"):
 
 # ---------------------------------------------------------------- setup wizard
 
+def default_info(provider):
+    """The model a seat of this provider uses when it sets none, and where Legion learned it."""
+    model, where = providers.default_model(provider)
+    return {"default_model": model, "default_from": where} if model else {}
+
+
+def default_text(provider):
+    info = default_info(provider)
+    return f"{providers.model_label(info['default_model'])}, from {info['default_from']}" if info else ""
+
+
 def print_providers(status, numbered=False):
     for i, (name, (state, detail)) in enumerate(status.items(), 1):
         num = f"{i}. " if numbered else ""
-        print(f"  {num}{name:<18} {state_label(state)} {dim(detail)}")
+        model = default_text(name)
+        print(f"  {num}{name:<18} {state_label(state)} {dim(detail)}{dim(f'  (default model: {model})') if model else ''}")
 
 
 def ask_int(prompt, default, lo, hi):
@@ -283,12 +298,31 @@ def emit(data):
     print(json.dumps(data, indent=2, ensure_ascii=False))
 
 
+def seats_with_models(team, msgs):
+    """Each seat with the model it used last in this run (`used`), or else its provider's default (`default`)."""
+    used = {m["from"]: m["model"] for m in msgs if m.get("model")}
+    out = []
+    for seat in team:
+        seat = dict(seat)
+        if used.get(seat.get("name")):
+            seat["used"] = used[seat["name"]]
+        elif not seat.get("model") and seat.get("provider"):
+            try:
+                known = providers.default_model(providers.canonical(seat["provider"]))[0]
+            except ValueError:
+                known = None
+            seat.update({"default": known} if known else {})
+        out.append(seat)
+    return out
+
+
 def run_info(run_dir):
     """What `runs --json` and `new --json` report about a run."""
     meta = read_json(run_dir / "run.json", {}) or {}
     state = core.load_state(run_dir)
+    team = seats_with_models(meta.get("team", []), core.Chat(run_dir).read() if meta.get("team") else [])
     return {"id": run_dir.name, "path": str(run_dir), "goal": meta.get("goal", ""), "created": meta.get("created", ""),
-            "workspace": str(core.workspace_of(run_dir, meta)), "team": meta.get("team", []),
+            "workspace": str(core.workspace_of(run_dir, meta)), "team": team,
             "check_command": meta.get("check_command"), "turns": state.get("turns", 0),
             "finished": bool(state.get("finished")), "kind": meta.get("kind", "team")}
 
@@ -651,8 +685,8 @@ def cmd_new(args, watch_after):
 def cmd_providers(args):
     if args.json:
         status = providers.detect_all()
-        emit({k: {"state": st, "detail": detail, "label": providers.PROVIDERS[k]["label"],
-                  "setup": providers.PROVIDERS[k]["setup"]} for k, (st, detail) in status.items()})
+        emit({k: dict({"state": st, "detail": detail, "label": providers.PROVIDERS[k]["label"],
+                       "setup": providers.PROVIDERS[k]["setup"]}, **default_info(k)) for k, (st, detail) in status.items()})
         return
     print("Checking providers …")
     status = providers.detect_all()
@@ -681,7 +715,8 @@ def cmd_models(args):
     for mid, desc in models:
         print(f"  {mid:<50} {dim(desc)}")
     if provider in ("claude", "codex", "gemini", "copilot"):
-        print(dim(f"\nLeave the model out to use {provider}'s own default."))
+        known = default_text(provider)
+        print(dim(f"\nLeave the model out to use {provider}'s own default" + (f" (now {known})." if known else ".")))
     if provider == "copilot":
         print(dim("Your plan's models: run  copilot  and type /model."))
     print(dim(f"Use one:  --seat {provider}:<model>@builder"))
@@ -738,6 +773,7 @@ def cmd_show(args):
     run_dir = core.find_run(args.run)
     for m in core.Chat(run_dir).read():
         sender = "orchestrator" if m["from"] == SYSTEM else m["from"]
+        sender += f" ({providers.model_label(m['model'])})" if m.get("model") else ""
         to = ", ".join(m["to"]) if isinstance(m["to"], list) else m["to"]
         extra = (f" [{m['outcome']}]" if m.get("outcome") else "") + (f" (branch {m['branch']})" if m.get("branch") else "")
         print(f"\n{bold('#' + str(m['id']))} {sender} -> {to} [{m['status']}]{extra} {dim(m.get('ts', ''))}")

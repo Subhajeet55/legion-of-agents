@@ -614,6 +614,7 @@ def do_turn(seat_name, team, settings, msgs, run_dir, meta, turn_no):
                 lines, bad = asked_commands(parsed)
                 reply.update({"ask": lines} if lines else {})
                 reply["content"] += ask_note(bad)
+            reply["model"] = ctx.get("model_used") or seat.get("model")
             return reply, total
     raise TurnError(f"{error} (twice)" if refused else f"reply was malformed twice: {error}")
 
@@ -693,19 +694,25 @@ def handle(last, msgs, chat, run_dir, meta, state):
         return None
     state["turns"] += 1
     state["stall"] = state["stall"] + 1 if fingerprint(workspace) == before else 0
+    model = {"model": reply.pop("model")} if reply.get("model") else {}
+    reply.pop("model", None)
+    seat = seat_by_name(team, to)
+    if model and not seat.get("model"):  # what its CLI chose: shown as that provider's default
+        providers.remember_model(providers.canonical(seat.get("provider")), model["model"])
     if reply.get("ask"):  # it needs commands run first: they are run if you allowed them for this run, or you are asked
         state["stall"] = 0
         if all(line in state.setdefault("approved", {}).get(to, []) for line in reply["ask"]):
-            rec = chat.append(to, SYSTEM, "continue", reply["content"], ask=reply["ask"])
+            rec = chat.append(to, SYSTEM, "continue", reply["content"], ask=reply["ask"], **model)
             say_line(f"#{rec['id']} {to} asks to run {'; '.join(reply['ask'])}; you allowed that for this run")
             run_for(to, reply["ask"], chat, run_dir, meta)
         else:
-            rec = chat.append(to, HUMAN, "stuck", reply["content"], ask=reply["ask"])
+            rec = chat.append(to, HUMAN, "stuck", reply["content"], ask=reply["ask"], **model)
             say_line(f"#{rec['id']} {to} asks you to run: {'; '.join(reply['ask'])}  "
                      "(answer in the chat, or: legion allow / legion deny)")
         return None
-    rec = chat.append(to, reply["to"], reply["status"], reply["content"])
-    say_line(f"#{rec['id']} {to} -> {rec['to']} [{rec['status']}] {secs:.0f}s  {one_line(rec['content'])}")
+    rec = chat.append(to, reply["to"], reply["status"], reply["content"], **model)
+    used = f" ({providers.model_label(model['model'])})" if model else ""
+    say_line(f"#{rec['id']} {to} -> {rec['to']} [{rec['status']}] {secs:.0f}s{used}  {one_line(rec['content'])}")
 
     if reply["status"] == "done":
         check = meta.get("check_command")

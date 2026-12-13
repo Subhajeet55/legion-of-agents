@@ -6,7 +6,7 @@
   const vscode = acquireVsCodeApi();
   const app = document.getElementById('app');
   const SVG = 'http://www.w3.org/2000/svg';
-  const SIZE = { agent: [210, 96], human: [140, 56], check: [190, 66], choose: [160, 60], output: [140, 56], knowledge: [210, 100] };
+  const SIZE = { agent: [210, 112], human: [140, 56], check: [190, 66], choose: [160, 60], output: [140, 56], knowledge: [210, 100] };
   const TYPE_TEXT = { human: 'You', agent: 'Agent', check: 'Check', choose: 'Choose', output: 'Output', knowledge: 'Knowledge' };
   const NAME_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
   const RESERVED = ['human', 'system', 'orchestrator'];
@@ -25,6 +25,7 @@
   let problems = null;     // { errors, warnings } from `legion graph check`, or { unavailable }
   let providers = null;    // { key: { state, ... } } from `legion providers`
   const models = {};       // provider -> [{ id, description }]
+  let defaults = {};       // provider -> { id, label }: the model it uses when a node sets none
   let drag = null;
   let editTimer = null;
   let notice = '';
@@ -483,7 +484,8 @@
     let body = null;
     if (n.type === 'agent') {
       const count = Array.isArray(n.tools) ? n.tools.length : 0;
-      sub = `${n.provider || '?'}${n.model ? ` · ${n.model}` : ''}${count ? ` · ${count} tool${count > 1 ? 's' : ''}` : ''}`;
+      const fallback = defaults[n.provider] ? `${defaults[n.provider].label} (default)` : 'default model';
+      sub = `${n.provider || '?'} · ${n.model || fallback}${count ? ` · ${count} tool${count > 1 ? 's' : ''}` : ''}`;
       body = h('div', { class: 'node-task', text: n.task ? shorten(n.task, 90) : 'No task yet: say what this agent does' });
     } else if (n.type === 'human') sub = 'The goal starts here';
     else if (n.type === 'check') sub = n.command ? `runs: ${shorten(n.command, 34)}` : 'No command yet';
@@ -514,9 +516,9 @@
         text: `⑂ ${parallelCount(n.id)} in parallel` }) : null,
       picks ? h('span', { class: 'par picks', title: 'It decides which one gets its result each time',
         text: `◇ picks 1 of ${choiceCount(n.id)}` }) : null,
-      null),
-    h('div', { class: 'node-sub' }, sub, back.length ? h('span', { class: 'back',
-      title: `No arrow out: its result goes back to ${back.join(' or ')}, whichever gave it the work`, text: ' · ↩ reports back' }) : null),
+      back.length ? h('span', { class: 'par back',
+        title: `No arrow out: its result goes back to ${back.join(' or ')}, whichever gave it the work`, text: '↩ reports back' }) : null),
+    h('div', { class: 'node-sub', title: sub }, sub),
     body,
     n.type !== 'output' && n.type !== 'knowledge' ? h('div', { class: 'port', title: 'Drag from here to another node to connect them',
       onmousedown: (ev) => startConnect(ev, n) }) : null);
@@ -694,7 +696,8 @@
         h('option', { value: m.id, text: m.description ? shorten(m.description, 60) : null })));
       if (!models[n.provider]) vscode.postMessage({ type: 'models', provider: n.provider });
       parts.push(field('Model', textInput('f-model', n.model, update((v) => { n.model = v.trim() || null; }),
-        { attrs: { list: 'model-list', placeholder: ['ollama', 'openrouter', 'openai-compatible'].includes(n.provider) ? 'required' : `${n.provider}'s default` } }),
+        { attrs: { list: 'model-list', placeholder: ['ollama', 'openrouter', 'openai-compatible'].includes(n.provider) ? 'required'
+          : `${n.provider}'s default${defaults[n.provider] ? `: ${defaults[n.provider].id}` : ''}` } }),
       n.provider === 'openrouter' ? 'Models ending in :free cost nothing.' : null), list);
       if (n.provider === 'openai-compatible') {
         parts.push(field('Server address', textInput('f-url', n.base_url, update((v) => { n.base_url = v.trim() || undefined; }),
@@ -918,6 +921,9 @@
     } else if (m.type === 'problems') {
       problems = m.problems;
       renderProblems();
+    } else if (m.type === 'defaults') {
+      defaults = m.defaults && typeof m.defaults === 'object' ? m.defaults : {};
+      renderAll();
     } else if (m.type === 'providers') {
       providers = m.providers;
       if (selected && selected.kind === 'node') renderInspector();

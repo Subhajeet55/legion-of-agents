@@ -62,7 +62,7 @@ class OllamaSeat(unittest.TestCase):
         body = self.srv.requests[-1]["body"]
         self.assertNotIn("files", body["format"]["properties"])
         self.assertIn("You can only read", body["messages"][0]["content"])
-        self.assertEqual(out, {"to": "human", "status": "stuck", "content": "Need a decision."})
+        self.assertEqual(out, {"to": "human", "status": "stuck", "content": "Need a decision.", "model": "some-model:cloud"})
 
     def test_errors_and_retry(self):
         self.srv.queue.append((403, {"error": "Add usage credits or subscribe"}))
