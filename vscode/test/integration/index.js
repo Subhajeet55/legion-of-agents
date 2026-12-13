@@ -315,6 +315,42 @@ exports.run = async function run() {
       await waitFor(() => panel.lastPayload.toolsSize === 0, 5000, 'the panel to drop its Delete tools button');
     }],
 
+    ['an agent asks to run a command, and it runs only once you allow it in the chat', async () => {
+      const ask = 'python -c "print(open(\'ran.txt\', \'w\').write(\'yes\'))"';
+      const prompts = [];
+      const server = await fakeModels(async (body) => {
+        prompts.push(body.messages[0].content);
+        if (/exit code 0/.test(body.messages[0].content)) return { status: 'continue', content: 'It ran; all good.' };
+        return { status: 'continue', content: 'Wrote the tests; they need a run.', ask_to_run: [ask] };
+      });
+      servers.push(server);
+      const file = path.join(project, 'ask.legion.json');
+      fs.writeFileSync(file, JSON.stringify({ name: 'Ask', nodes: [
+        { id: 'human', type: 'human', x: 0, y: 0 },
+        { id: 'tester', type: 'agent', provider: 'openai-compatible', base_url: `http://127.0.0.1:${server.address().port}/v1`,
+          model: 'tester', task: 'Tester: test it.', x: 200, y: 0 },
+        { id: 'end', type: 'output', x: 400, y: 0 }],
+      edges: [{ from: 'human', to: 'tester' }, { from: 'tester', to: 'end' }] }));
+      const work = path.join(project, 'ask-work');
+      fs.mkdirSync(work);
+      const id = await vscode.commands.executeCommand('legion.start', { goal: 'Test it', graph: file, workspace: work });
+      assert.ok(id, 'start returned no run id (see the error message)');
+      const run = path.join(home, 'runs', id);
+      const panel = api.panels.get(id);
+      const wait = await waitFor(() => (readState(run).waiting || []).find((w) => Array.isArray(w.ask)), 60000, 'the question');
+      assert.deepStrictEqual(wait.ask, [ask]);
+      assert.match(prompts[0], /"ask_to_run"/);
+      await waitFor(() => panel.lastPayload && panel.lastPayload.state.text === 'waiting for your OK', 5000, 'the panel to ask');
+      assert.ok(!fs.existsSync(path.join(work, 'ran.txt')), 'it ran before you allowed it');
+      await panel.onMessage({ type: 'ask', id: wait.msg, allow: true, always: false });
+      await waitFor(() => readState(run).finished, 60000, 'the run to finish');
+      assert.strictEqual(fs.readFileSync(path.join(work, 'ran.txt'), 'utf8'), 'yes');
+      const msgs = fs.readFileSync(path.join(run, 'chat.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+      const answer = msgs.find((m) => m.from === 'human' && m.permission);
+      assert.deepStrictEqual(answer.permission, { ask: wait.msg, run: true, always: false });
+      assert.ok(msgs.some((m) => m.from === 'system' && Array.isArray(m.ran) && m.ran[0] === 0), 'no output of the command in the chat');
+    }],
+
     ['a run with a paid OpenRouter model starts only after you agree', async () => {
       // A stand-in for OpenRouter's public model list; nothing is sent to OpenRouter.
       const list = http.createServer((req, res) => {

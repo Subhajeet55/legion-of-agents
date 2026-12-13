@@ -714,6 +714,11 @@ class ChatPanel {
         this.panel.webview.postMessage({ type: 'sent' });
         if (!watchers.has(this.id)) await startWatcher(this.runPath);
         this.update(true);
+      } else if (m.type === 'ask') { // your answer to an agent that asked to have commands run
+        await cli([m.allow ? 'allow' : 'deny', '--run', this.runPath, '--id', String(Number(m.id)),
+          ...(m.allow && m.always ? ['--always'] : []), '--quiet']);
+        if (!watchers.has(this.id)) await startWatcher(this.runPath);
+        this.update(true);
       } else if (m.type === 'choose') {
         await cli(['choose', String(m.number), '--run', this.runPath, '--quiet']);
         if (!watchers.has(this.id)) await startWatcher(this.runPath);

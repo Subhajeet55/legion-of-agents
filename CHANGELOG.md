@@ -7,6 +7,7 @@ The first version, under the name Legion of Agents (it was called orchestra whil
 - Teams of seats: Claude, Codex, Gemini and GitHub Copilot through their own command-line tools and subscriptions, and open models through OpenRouter, Ollama or any OpenAI-compatible API.
 - Graphs: agents, checks, choices and outputs. An agent with several arrows picks one each time, and an agent with no arrow out reports back to the one that gave it work, so a lead can run a team (the `lead-and-team` template). Agents set to send to all work in parallel branches, in their own copies of the folder. A knowledge node gives every agent your files and written rules, read once when the run starts.
 - Tools from GitHub for each agent, downloaded into the run and deleted after asking.
+- Agents that cannot run a command themselves (Gemini, chat-API models, or Claude and Copilot for programs outside their list) ask you with `ask_to_run`. The run waits, and the command runs in the agent's folder only if you allow it (`legion allow`/`legion deny`, or the buttons in the chat panel), once or for the rest of the run.
 - Signing in with a subscription or an API key per seat; keys kept in the system's password store.
 - Sharing graphs as GitHub gists.
 - A VS Code extension: runs, a live chat panel, a team setup, and a graph editor.

@@ -351,9 +351,17 @@ def limits_note(seat):
                                                                  ", not even to list or read files")
     if allowed:
         return (f"\n\nCOMMANDS YOU MAY RUN: only commands that start with {', '.join(allowed)}. Any other command"
-                f"{even} is refused{ends}. Use your file tools for files.")
+                f"{even} is refused{ends}. Use your file tools for files.{ASK_NOTE}")
     return (f"\n\nCOMMANDS: you cannot run shell commands here{nor}: they are refused{ends}. "
-            "Use your file tools to list, read and write files, and say in your reply what should be run.")
+            f"Use your file tools to list, read and write files.{ASK_NOTE}")
+
+
+# Any agent that cannot run a command itself may ask the human to have the orchestrator run it.
+ASK_NOTE = ('\nIf your task needs a command you cannot run (to run the tests, say), do what you can without it '
+            'first, then add "ask_to_run": ["<the whole command>"] to your JSON object (at most 3 entries). The human '
+            'is asked; if they allow it, the orchestrator runs it in your folder and you get another turn with its '
+            'output. Ask only for what your task needs. Each entry is one simple command that starts with the '
+            'program\'s name, with no "&&", ";", "|" or redirection.')
 
 
 def call_antigravity(seat, prompt, ctx):

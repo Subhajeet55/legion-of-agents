@@ -113,6 +113,44 @@
     }));
   }
 
+  /** An agent asked to have commands run: still open while the run waits for your answer to it. */
+  function answerTo(m) {
+    return data.messages.find((x) => x.from === 'human' && x.permission && x.permission.ask === m.id);
+  }
+
+  function pendingAsk(m) {
+    if (!Array.isArray(m.ask) || answerTo(m)) return false;
+    if (data.run.kind === 'graph') return data.run.waiting.some((w) => w.kind === 'stuck' && w.msg === m.id);
+    return data.messages[data.messages.length - 1] === m && m.to === 'human';
+  }
+
+  function askCard(m) {
+    const open = pendingAsk(m);
+    const answer = answerTo(m);
+    const post = (allow, always) => (ev) => {
+      for (const b of ev.target.parentElement.querySelectorAll('button')) b.disabled = true;
+      vscode.postMessage({ type: 'ask', id: m.id, allow, always });
+    };
+    let said = null;
+    if (m.to === 'system') said = 'Run without asking: you allowed it earlier in this run.';
+    else if (answer) {
+      said = !answer.permission.run ? 'You did not allow it.'
+        : answer.permission.always ? 'You allowed it, and again whenever it asks in this run.' : 'You allowed it once.';
+    } else if (!open) said = 'Not answered.';
+    return h('div', { class: 'ask' },
+      h('div', { class: 'muted', text: open
+        ? `${m.from} asks the orchestrator to run ${m.ask.length === 1 ? 'this command' : 'these commands'} in its folder. Nothing runs unless you allow it:`
+        : `${m.from} asked to run:` }),
+      m.ask.map((line) => h('pre', {}, h('code', { text: line }))),
+      open ? h('div', { class: 'row' },
+        h('button', { onclick: post(true, false), title: 'Run it once, then give the output to the agent' }, 'Run it'),
+        h('button', { class: 'secondary', onclick: post(true, true),
+          title: 'Run it now, and run the same command again without asking whenever this agent asks for it in this run' },
+        'Always run it in this run'),
+        h('button', { class: 'secondary', onclick: post(false, false), title: 'The agent is told to go on without it' }, "Don't run it"))
+        : h('div', { class: 'muted', text: said }));
+  }
+
   function message(m) {
     const kind = m.from === 'system' ? 'system' : m.from === 'human' ? 'human' : 'agent';
     const who = m.from === 'system' ? 'orchestrator' : m.from;
@@ -123,13 +161,15 @@
         h('span', { class: 'arrow', text: '→' }),
         h('span', { class: 'to', text: Array.isArray(m.to) ? (m.to.join(', ') || 'nobody') : (m.to || '?') }),
         m.outcome ? h('span', { class: 'pill outcome', text: m.outcome }) : null,
-        m.status !== 'continue' ? h('span', { class: `pill ${m.status}`, text: m.status === 'choose' ? 'your choice' : m.status }) : null,
+        Array.isArray(m.ask) ? h('span', { class: 'pill ask', text: 'asks to run' })
+          : m.status !== 'continue' ? h('span', { class: `pill ${m.status}`, text: m.status === 'choose' ? 'your choice' : m.status }) : null,
         m.branch ? h('span', { class: 'branch muted', title: 'Worked in its own copy of the folder', text: `branch ${m.branch}` }) : null,
         m.invalid ? h('span', { class: 'pill stuck', text: 'not valid JSON' }) : null,
         h('span', { class: 'when muted', text: `#${m.id} ${time(m.ts)}` })),
       h('div', { class: 'body' }, m.id === 1 && kind === 'human' ? h('div', { class: 'text', text: m.content })
         : withOptions ? h('div', { class: 'text', text: String(m.content || '').split('\n')[0] }) : formatted(m.content)),
-      withOptions ? choices(m) : null);
+      withOptions ? choices(m) : null,
+      Array.isArray(m.ask) ? askCard(m) : null);
   }
 
   function composer() {
