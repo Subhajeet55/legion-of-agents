@@ -14,9 +14,9 @@ const STATE_ICON = { ready: '$(pass-filled)', missing: '$(error)', 'signed-out':
   'no-key': '$(key)', manual: '$(settings-gear)' };
 const STATE_TEXT = { ready: 'ready', missing: 'not installed', 'signed-out': 'not signed in', off: 'not running',
   'no-key': 'no key', manual: 'set up by hand' };
-const SIGN_IN = { claude: 'claude auth login', codex: 'codex login', gemini: 'agy' };
+const SIGN_IN = { claude: 'claude auth login', codex: 'codex login', gemini: 'agy', copilot: 'copilot login' };
 const WEB_PAGE = { claude: 'https://github.com/anthropics/claude-code', codex: 'https://github.com/openai/codex',
-  gemini: 'https://antigravity.google', ollama: 'https://ollama.com/download', openrouter: 'https://openrouter.ai' };
+  gemini: 'https://antigravity.google', copilot: 'https://github.com/github/copilot-cli', ollama: 'https://ollama.com/download', openrouter: 'https://openrouter.ai' };
 const NEEDS_MODEL = ['ollama', 'openrouter'];
 const ROLES = [
   { role: 'planner', detail: 'Turns the goal into a short plan and checks the work against it' },

@@ -26,6 +26,7 @@
     "claude",
     "codex",
     "gemini",
+    "copilot",
     "openrouter",
     "ollama",
     "agents",

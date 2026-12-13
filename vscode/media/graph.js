@@ -10,7 +10,7 @@
   const TYPE_TEXT = { human: 'You', agent: 'Agent', check: 'Check', choose: 'Choose', output: 'Output' };
   const NAME_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
   const RESERVED = ['human', 'system', 'orchestrator'];
-  const PROVIDERS = ['claude', 'codex', 'gemini', 'ollama', 'openrouter', 'openai-compatible'];
+  const PROVIDERS = ['claude', 'codex', 'gemini', 'copilot', 'ollama', 'openrouter', 'openai-compatible'];
   const KEY_NAMES = { claude: 'anthropic', codex: 'openai', gemini: 'gemini' }; // providers that can use a plan or a key
   const CHAT_APIS = ['ollama', 'openrouter', 'openai-compatible'];
   // The same links legion/tools.py accepts: a GitHub repository, or one folder of it.

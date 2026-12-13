@@ -9,9 +9,9 @@ const path = require('path');
 const HUMAN = 'human';
 const RESERVED = new Set(['human', 'system', 'orchestrator']);
 const PREFERRED = {
-  planner: ['gemini', 'claude', 'codex'],
-  builder: ['claude', 'codex', 'gemini'],
-  reviewer: ['codex', 'gemini', 'claude'],
+  planner: ['gemini', 'claude', 'codex', 'copilot'],
+  builder: ['claude', 'codex', 'gemini', 'copilot'],
+  reviewer: ['codex', 'gemini', 'claude', 'copilot'],
 };
 
 function legionHome(env = process.env) {

@@ -1,6 +1,6 @@
 """The LLM providers a seat can use: how to call each one, how to tell whether it is ready, and its models.
 
-Agent CLIs (claude, codex, gemini via agy) work in the shared folder with their own tools.
+Agent CLIs (claude, codex, gemini via agy, copilot) work in the shared folder with their own tools.
 Chat services (ollama, openrouter, any OpenAI-compatible API) have no tools; the watcher pastes the folder
 into their prompt and writes back the files they send (see core.NO_TOOLS).
 """
@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -45,6 +46,15 @@ PROVIDERS = {
                      "mode": "accept-edits", "effort": None, "settings": None, "extra_args": []},
         "setup": "Install the Antigravity CLI (see https://antigravity.google), then run agy once to sign in with Google",
     },
+    "copilot": {
+        "label": "GitHub Copilot's models, through the Copilot CLI",
+        "kind": "copilot",
+        "defaults": {"exe": ["copilot", "~/AppData/Local/GitHubCopilotCLI/copilot.exe"],
+                     "allow_tools": ["write", "shell(python:*)", "shell(py:*)", "shell(pytest:*)", "shell(node:*)"],
+                     "deny_tools": [], "effort": None, "extra_args": []},
+        "setup": "Install the Copilot CLI (winget install GitHub.Copilot, brew install --cask copilot-cli, or "
+                 "npm install -g @github/copilot; needs a Copilot plan), then run: copilot login",
+    },
     "ollama": {
         "label": "Open models through Ollama (downloaded, or :cloud with an Ollama plan)",
         "kind": "ollama",
@@ -68,7 +78,8 @@ PROVIDERS = {
         "setup": "Set base_url and model on the seat, and save its key with: legion auth set NAME (then \"key\": \"NAME\")",
     },
 }
-ALIASES = {"agy": "gemini", "antigravity": "gemini", "claude-code": "claude", "openai": "openai-compatible"}
+ALIASES = {"agy": "gemini", "antigravity": "gemini", "claude-code": "claude", "github-copilot": "copilot",
+           "openai": "openai-compatible"}
 NO_TOOL_KINDS = ("ollama", "openai")
 AUTH_MODES = ("subscription", "api-key")
 # Agent CLIs that can run on an API key instead of a subscription: (saved key name, variable the CLI reads,
@@ -211,11 +222,16 @@ def secret_text(found):
             f"legion auth set NAME  and give the seat only the name (\"key\": \"NAME\")")
 
 
+def clean_env():
+    """This process's environment without the API keys Legion knows (agents run commands, which could spend them)."""
+    return {k: v for k, v in os.environ.items() if k.upper() not in KEY_VARS and k != "CLAUDECODE"}
+
+
 def agent_env(seat, kind):
     """The environment for an agent CLI. A subscription seat gets no API-key variables at all, so it cannot
     switch to paid API use by accident; an API-key seat gets its own key, and only that one."""
     key_name, var, _ = AGENT_KEYS[kind]
-    env = {k: v for k, v in os.environ.items() if k.upper() not in KEY_VARS and k != "CLAUDECODE"}
+    env = clean_env()
     if seat.get("auth") == "api-key":
         name = seat.get("key") or key_name
         value, _ = keystore.get(name)
@@ -316,6 +332,11 @@ def allowed_commands(seat):
         if "command(*)" in rules:
             return None
         return [r[len("command("):-1].strip() for r in rules if isinstance(r, str) and r.startswith("command(") and r.endswith(")")]
+    if kind == "copilot":
+        rules = [str(r) for r in seat.get("allow_tools") or []]
+        if "shell" in rules or {"--allow-all-tools", "--allow-all", "--yolo"} & set(seat.get("extra_args") or []):
+            return None
+        return [m.group(1).strip() for r in rules for m in [re.match(r"^shell\(([^:)]+)(?::\*)?\)$", r)] if m]
     return None
 
 
@@ -325,10 +346,13 @@ def limits_note(seat):
     if allowed is None:
         return ""
     ends = ", and trying one ends your turn with no reply" if seat.get("kind") == "antigravity" else ""
+    # Copilot runs commands it knows only read without asking; the others refuse even those.
+    even, nor = ("", "") if seat.get("kind") == "copilot" else (" (even one that only lists or reads files)",
+                                                                 ", not even to list or read files")
     if allowed:
-        return (f"\n\nCOMMANDS YOU MAY RUN: only commands that start with {', '.join(allowed)}. Any other command "
-                f"(even one that only lists or reads files) is refused{ends}. Use your file tools for files.")
-    return (f"\n\nCOMMANDS: you cannot run shell commands here, not even to list or read files: they are refused{ends}. "
+        return (f"\n\nCOMMANDS YOU MAY RUN: only commands that start with {', '.join(allowed)}. Any other command"
+                f"{even} is refused{ends}. Use your file tools for files.")
+    return (f"\n\nCOMMANDS: you cannot run shell commands here{nor}: they are refused{ends}. "
             "Use your file tools to list, read and write files, and say in your reply what should be run.")
 
 
@@ -384,6 +408,96 @@ def call_antigravity(seat, prompt, ctx):
         raise Refused(f"it tried to run a command this seat may not run unattended ({one_line(what, 120)}), "
                       "and agy ended its turn", raw, secs)
     return (structured if isinstance(structured, dict) else result.get("response", "")), raw, secs
+
+
+COPILOT_LINE_LIMIT = 30000  # Windows allows 32,767 characters for a whole command line
+
+
+def fits_command_line(cmd):
+    """Whether cmd, whose last item is the prompt, can be passed as it is. A .cmd or .bat wrapper (an npm install
+    on Windows) goes through cmd.exe, which would mangle the prompt's quotes and newlines."""
+    if os.name == "nt":
+        if cmd[0].lower().endswith((".cmd", ".bat")):
+            return False
+        return len(subprocess.list2cmdline(cmd).encode("utf-16-le")) // 2 < COPILOT_LINE_LIMIT
+    return len(cmd[-1].encode("utf-8")) < 100_000  # Linux allows 128 KiB for one argument
+
+
+def call_copilot(seat, prompt, ctx):
+    """GitHub Copilot's models, through the Copilot CLI. It does not read its prompt from stdin, so the prompt goes
+    on the command line, or into a file in the temp folder (which Copilot may read without asking) when it is too
+    long for one. The reply is the final answer in its JSON event stream."""
+    exe = resolve_exe(seat.get("exe"))
+    if not exe:
+        raise TurnError("the copilot command was not found")
+    # No built-in GitHub tools: they would act as the user's own GitHub account (Legion gives agents its own).
+    cmd = [exe, "--output-format", "json", "--no-color", "--no-ask-user", "--disable-builtin-mcps"]
+    if seat.get("model"):
+        cmd.append(f"--model={seat['model']}")
+    if seat.get("effort"):
+        cmd.append(f"--reasoning-effort={seat['effort']}")
+    cmd += [f"--allow-tool={t}" for t in seat.get("allow_tools") or []]
+    cmd += [f"--deny-tool={t}" for t in seat.get("deny_tools") or []]
+    cmd += [f"--add-dir={d}" for d in ctx.get("extra_dirs") or []]
+    cmd += seat.get("extra_args") or []
+    prompt_file = None
+    if fits_command_line(cmd + ["-p", prompt]):
+        args, shown = ["-p", prompt], ["-p", "<the prompt above>"]
+    else:
+        fd, prompt_file = tempfile.mkstemp(prefix="legion-prompt-", suffix=".md")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(prompt)
+        args = ["-p", f"Your instructions for this turn are in the file {prompt_file}. Read all of it first, "
+                      "then do exactly what it says."]
+        shown = args
+    try:
+        rc, out, err, secs = run_process(cmd + args, "", ctx["workspace"], ctx["timeout"], clean_env())
+    finally:
+        if prompt_file:
+            try:
+                os.unlink(prompt_file)
+            except OSError:
+                pass
+    final, last, kept, started, denied, errors, used = None, "", [], {}, [], [], None
+    for line in out.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            kept.append(line)
+            continue
+        if not isinstance(event, dict):
+            continue
+        kind, data = str(event.get("type") or ""), event.get("data") or {}
+        if not kind.endswith("_delta"):  # the streamed pieces repeat what the whole messages say
+            kept.append(line)
+        if kind == "assistant.message" and str(data.get("content") or "").strip():
+            last = data["content"]
+            if data.get("phase") == "final_answer":
+                final = data["content"]
+        elif kind == "tool.execution_start":
+            arguments = data.get("arguments") if isinstance(data.get("arguments"), dict) else {}
+            started[data.get("toolCallId")] = arguments.get("command") or data.get("toolName") or "?"
+        elif kind == "tool.execution_complete" and not data.get("success") and \
+                (data.get("error") or {}).get("code") == "denied":
+            denied.append(str(started.get(data.get("toolCallId"), "?")))
+        elif kind == "result":
+            used = (event.get("usage") or {}).get("premiumRequests")
+        elif "error" in kind:
+            errors.append(str(data.get("message") or data))
+    raw = f"command: {subprocess.list2cmdline(cmd + shown)}\n\n" + "\n".join(kept) + f"\n--- stderr ---\n{err}"
+    if denied:  # not fatal: Copilot carries on without the command
+        say_line(f"note: copilot was refused {len(denied)} tool call(s): " + " | ".join(one_line(s, 80) for s in denied))
+    if isinstance(used, (int, float)) and used > 1:
+        say_line(f"note: this copilot turn used {used:g} requests from your Copilot allowance")
+    reply = final if final is not None else last
+    if not reply.strip():
+        if denied:
+            raise Refused(f"it tried to run commands this seat may not run unattended ({one_line(denied[0], 120)}) "
+                          "and gave no answer", raw, secs)
+        detail = "; ".join(errors) or tail(err or out, 600)
+        hint = " (if you are signed out, run: copilot login)" if re.search(r"auth|log ?in|401|token", detail, re.I) else ""
+        raise TurnError(f"copilot gave no answer (exit {rc}): {detail}{hint}")
+    return reply, raw, secs
 
 
 def call_ollama(seat, prompt, ctx):
@@ -442,7 +556,7 @@ def call_openai(seat, prompt, ctx):
     return message.get("content") or "", json.dumps(data, ensure_ascii=False, indent=1), secs
 
 
-ADAPTERS = {"claude": call_claude, "codex": call_codex, "antigravity": call_antigravity,
+ADAPTERS = {"claude": call_claude, "codex": call_codex, "antigravity": call_antigravity, "copilot": call_copilot,
             "ollama": call_ollama, "openai": call_openai}
 
 
@@ -495,6 +609,19 @@ def detect_gemini():
     return "ready", detail or "signed in"
 
 
+def detect_copilot():
+    """Copilot has no command that reports its sign-in without spending a request, so this only checks that it
+    starts. A signed-out turn fails with a hint to run copilot login."""
+    exe = resolve_exe(PROVIDERS["copilot"]["defaults"]["exe"])
+    if not exe:
+        return "missing", "copilot command not found"
+    rc, out = _quick([exe, "--version"], timeout=60)
+    if rc != 0:
+        return "missing", f"copilot did not start: {one_line(out, 60)}"
+    version = re.search(r"\d+\.\d+\.\d+", out)
+    return "ready", (f"v{version.group(0)}, " if version else "") + "sign-in not checked (copilot login)"
+
+
 def detect_ollama():
     host = PROVIDERS["ollama"]["defaults"]["host"]
     try:
@@ -522,7 +649,7 @@ def detect_openrouter():
     return "ready", "key set"
 
 
-DETECTORS = {"claude": detect_claude, "codex": detect_codex, "gemini": detect_gemini,
+DETECTORS = {"claude": detect_claude, "codex": detect_codex, "gemini": detect_gemini, "copilot": detect_copilot,
              "ollama": detect_ollama, "openrouter": detect_openrouter,
              "openai-compatible": lambda: ("manual", "configure base_url, api_key_env and model by hand")}
 
@@ -562,6 +689,11 @@ def models_gemini():
     rc, out = _quick([exe, "models"], timeout=60)
     rows = [line.split("\t", 1) for line in out.splitlines() if "\t" in line]
     return [(r[0].strip(), r[1].strip()) for r in rows]
+
+
+def models_copilot():
+    """Copilot lists the models a plan includes only inside its own session (/model)."""
+    return [("auto", "Copilot picks among the models your plan includes (its default)")]
 
 
 def cloud_name(name):
@@ -640,7 +772,8 @@ def models_openrouter(show_all=False):
 
 def list_models(provider, show_all=False):
     provider = canonical(provider)
-    return {"claude": models_claude, "codex": models_codex, "gemini": models_gemini, "ollama": models_ollama,
+    return {"claude": models_claude, "codex": models_codex, "gemini": models_gemini, "copilot": models_copilot,
+            "ollama": models_ollama,
             "openrouter": lambda: models_openrouter(show_all), "openai-compatible": lambda: []}[provider]()
 
 
