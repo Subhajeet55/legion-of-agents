@@ -85,6 +85,8 @@ button:disabled { opacity: 0.5; cursor: default; }
 .node-head .kind { font-size: 0.75em; text-transform: uppercase; letter-spacing: 0.05em; color: var(--accent); font-weight: 600; }
 .node-head .name { overflow: hidden; text-overflow: ellipsis; }
 .node-head .par { margin-left: auto; font-size: 0.75em; color: var(--vscode-charts-purple); }
+.node-head .par.picks { color: var(--vscode-charts-orange); }
+.node-sub .back { color: var(--vscode-charts-orange); }
 .node-sub { font-size: 0.85em; color: var(--vscode-descriptionForeground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .node-task { font-size: 0.85em; line-height: 1.3; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .node.incomplete .node-task { color: var(--vscode-editorWarning-foreground, var(--vscode-charts-yellow)); }

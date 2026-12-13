@@ -99,6 +99,13 @@
             ],
             "description": "inputs: only the messages sent to it and its own replies. full: the whole run on its line of work."
           },
+          "sends": {
+            "enum": [
+              "one",
+              "all"
+            ],
+            "description": "Agents with several arrows. one (the default): it hands its result to one of them and decides which each time, like a lead; an agent with no arrow out reports back to it. all: its unlabeled arrows fire together, and the targets work in parallel, each in its own copy of the folder."
+          },
           "command": {
             "type": "string",
             "description": "For a check node: the command to run in the folder."

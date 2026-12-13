@@ -8,10 +8,12 @@ Nodes
   output  the end of the run.
 
 Arrows
-  An arrow without a label always fires. When a node has several, they all fire and the targets work in
-  parallel, each in its own copy of the folder (a branch). Arrows with labels are a choice: the model picks
-  one label, and the arrows with that label fire. That is how loops work: a reviewer has an "approved" arrow
-  and a "changes needed" arrow.
+  An agent with several arrows hands its result to one of them and decides which each time, like a lead
+  handing out tasks ("sends": "one", the default). An arrow's label, if it has one, names that choice; that is
+  how review loops work: a reviewer has an "approved" arrow and a "changes needed" arrow. With "sends": "all"
+  its unlabeled arrows all fire instead, and the targets work in parallel, each in its own copy of the folder
+  (a branch); its labeled arrows are then still a choice. The human and choose nodes always send to all.
+  An agent with no arrow out reports back to the agent that gave it the work, so a lead gets its results back.
 
 Branches
   A branch works in a copy of its parent's folder (dependency folders such as node_modules are linked, not
@@ -33,7 +35,8 @@ from .util import HUMAN, PACKAGE_DIR, SYSTEM, TurnError, now, one_line, read_jso
 
 NODE_TYPES = ("human", "agent", "check", "choose", "output")
 CONTEXTS = ("inputs", "full")
-NODE_ONLY_KEYS = {"id", "type", "task", "context", "x", "y", "label", "command", "tools"}
+SENDS = ("one", "all")  # an agent's arrows: it picks one each time, or all fire at once (in parallel)
+NODE_ONLY_KEYS = {"id", "type", "task", "context", "x", "y", "label", "command", "tools", "sends"}
 LINK_DIRS = {"node_modules", ".venv", "venv"}  # dependency folders: shared into branch copies by a link
 NO_COPY = {".git", ".hg", ".svn", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox"}
 GRAPH_SETTINGS = {"max_turns": 30, "max_parallel": 3, "turn_timeout_seconds": 1800, "check_timeout_seconds": 600,
@@ -115,6 +118,8 @@ def problems(graph):
                 errors.append(f"node {nid!r}: give it a task")
             if n.get("context", "inputs") not in CONTEXTS:
                 errors.append(f"node {nid!r}: context must be \"inputs\" or \"full\"")
+            if n.get("sends", "one") not in SENDS:
+                errors.append(f"node {nid!r}: sends must be \"one\" (it picks) or \"all\" (in parallel)")
             errors.extend(f"node {nid!r}: {e}" for e in tools.node_problems(n.get("tools")))
             try:
                 auth = providers.auth_error(n)
@@ -167,8 +172,9 @@ def problems(graph):
             errors.append(f"node {nid!r}: a check needs a \"pass\" arrow")
         if n["type"] == "choose" and not outs:
             errors.append(f"node {nid!r}: a choose node needs an arrow to what comes next")
-        if n["type"] == "agent" and not outs:
-            warnings.append(f"{nid} has no arrow out, so its work stops there")
+        if n["type"] == "agent" and not outs and not any(
+                ids[e["from"]]["type"] == "agent" for e in edges if e["to"] == nid):
+            warnings.append(f"{nid} has no arrow out, so its work stops there")  # no agent gave it work to report back
     reach, todo = {HUMAN}, [HUMAN]
     while todo:
         for e in out_edges(graph, todo.pop()):
@@ -201,10 +207,13 @@ def describe(graph):
                 what += f"  (+{len(n['tools'])} tool{'s' if len(n['tools']) > 1 else ''})"
         outs = out_edges(graph, n["id"])
         arrows = ", ".join(f"{e['to']}{' [' + e['label'] + ']' if e.get('label') else ''}" for e in outs)
-        parallel = sum(1 for e in outs if not e.get("label")) > 1
+        always, options = arrow_plan(graph, n["id"])
+        how = "   (in parallel)" if len(always) > 1 else "   (it picks one)" if len(options) > 1 else ""
         lines.append(f"  {n['id']:<14} {what}")
         if arrows:
-            lines.append(f"  {'':<14}   -> {arrows}{'   (in parallel)' if parallel else ''}")
+            lines.append(f"  {'':<14}   -> {arrows}{how}")
+        elif n["type"] == "agent":
+            lines.append(f"  {'':<14}   -> back to the agent that gave it the work")
     return "\n".join(lines)
 
 
@@ -343,27 +352,64 @@ def target_text(graph, node_id):
     return f"{node_id}, the end of the run (your result is final)"
 
 
-def routes(graph, node_id):
-    """(text for the prompt, the labels the model chooses from)"""
+def arrow_plan(graph, node_id):
+    """(targets that always get a node's result, {choice name: targets}). An agent that picks ("sends": "one")
+    has a choice for each label and for each unlabeled arrow (named after its target); one that sends to all
+    fires its unlabeled arrows together, and its labels are a choice. A single choice is no choice: it fires."""
     outs = out_edges(graph, node_id)
-    always = [e["to"] for e in outs if not e.get("label")]
-    labels = []
+    node = next((n for n in graph["nodes"] if n["id"] == node_id), {})
+    picks = node.get("type") == "agent" and node.get("sends", "one") == "one"
+    always = [] if picks else [e["to"] for e in outs if not e.get("label")]
+    options = {}
     for e in outs:
-        if e.get("label") and e["label"] not in labels:
-            labels.append(e["label"])
+        if e.get("label") or picks:
+            options.setdefault(e.get("label") or e["to"], []).append(e["to"])
+    if len(options) == 1:
+        always, options = always + [t for t in next(iter(options.values())) if t not in always], {}
+    return always, options
+
+
+def reports_back(graph, node_id, sender):
+    """The agent a node's result goes back to: an agent with no arrow out reports to the agent that gave it work."""
+    node = next((n for n in graph["nodes"] if n["id"] == node_id), {})
+    if node.get("type") != "agent" or out_edges(graph, node_id) or sender == node_id:
+        return None
+    giver = next((n for n in graph["nodes"] if n["id"] == sender), {})
+    return sender if giver.get("type") == "agent" else None
+
+
+def destinations(graph, node_id, sender, outcome):
+    """Where a node's result goes, given the choice it made."""
+    back = reports_back(graph, node_id, sender)
+    if back:
+        return [back]
+    always, options = arrow_plan(graph, node_id)
+    return always + [t for t in options.get(outcome, []) if t not in always]
+
+
+def routes(graph, node_id, sender=None):
+    """(text for the prompt, the choice names the model picks from)"""
+    back = reports_back(graph, node_id, sender)
+    if back:
+        return f"Your message goes back to {target_text(graph, back)}, who gave you this work.", []
+    always, options = arrow_plan(graph, node_id)
+    def text(t):  # a teammate with no arrow out reports back to this node
+        return target_text(graph, t) + (", and reports back to you" if reports_back(graph, t, node_id) else "")
     lines = []
     if always:
-        lines.append("Your message goes to: " + "; ".join(target_text(graph, t) for t in always) + ".")
+        lines.append("Your message goes to: " + "; ".join(text(t) for t in always) + ".")
         if len(always) > 1:
             lines.append("Each of them gets it and works in parallel, in its own copy of the folder.")
-    if labels:
+    if options:
         lines.append('Choose one "outcome"; it decides where your message goes:')
-        for lab in labels:
-            to = [e["to"] for e in outs if e.get("label") == lab]
-            lines.append(f'  - "{lab}": to ' + "; ".join(target_text(graph, t) for t in to))
+        for name, to in options.items():
+            lines.append(f'  - "{name}": to ' + "; ".join(text(t) for t in to))
+        if any(name in to for name, to in options.items()):
+            lines.append('You hand out the work: write "content" as clear instructions for the one you choose, '
+                         "one task at a time, and decide the next step from their report.")
     if not lines:
         lines.append("Nobody: your message ends this line of work.")
-    return "\n".join(lines), labels
+    return "\n".join(lines), list(options)
 
 
 def node_schema(labels, with_files):
@@ -516,7 +562,9 @@ class GraphRun:
             else:
                 path = self.state["last_path"].get(to, [])
             self.state["finished"] = False
-            self.state["queue"].append(self.activation(to, [m["id"]], path, HUMAN))
+            # Its answer still goes back to whoever gave it the work (an agent with no arrow out reports back).
+            giver = (stuck or {}).get("sender") or self.state.setdefault("last_sender", {}).get(to) or HUMAN
+            self.state["queue"].append(self.activation(to, [m["id"]], path, giver))
 
     def grant_turns(self):
         if self.state["paused"]:
@@ -692,7 +740,7 @@ class GraphRun:
         seat = providers.resolve({k: v for k, v in node.items() if k not in NODE_ONLY_KEYS})
         kind = seat["kind"]
         workspace = self.workspace(act["path"])
-        route_text, labels = routes(self.graph, act["node"])
+        route_text, labels = routes(self.graph, act["node"], act.get("sender"))
         writes = kind in providers.NO_TOOL_KINDS and bool(node.get("can_write", True))  # a chat model may send files
         inputs = set(act["inputs"])
         kept = act.get("kept", [])
@@ -766,6 +814,8 @@ class GraphRun:
         node = self.nodes[act["node"]]
         branch = path_key(act["path"])
         self.state["last_path"][act["node"]] = act["path"]
+        if act.get("sender") in self.nodes and self.nodes[act["sender"]]["type"] == "agent":
+            self.state.setdefault("last_sender", {})[act["node"]] = act["sender"]
         if node["type"] == "check":
             ok, output = future.result()
             outcome = "pass" if ok else "fail"
@@ -780,17 +830,18 @@ class GraphRun:
         try:
             reply, secs = future.result()
         except TurnError as e:
-            self.state["waiting"].append({"kind": "stuck", "node": act["node"], "path": act["path"]})
+            self.state["waiting"].append({"kind": "stuck", "node": act["node"], "path": act["path"],
+                                          "sender": act.get("sender")})
             self.note(HUMAN, "stuck", f"{act['node']} failed: {e}\nSend it a message to try again.", branch=branch,
                       node=act["node"])
             return
         if reply["status"] == "stuck":
-            self.state["waiting"].append({"kind": "stuck", "node": act["node"], "path": act["path"]})
+            self.state["waiting"].append({"kind": "stuck", "node": act["node"], "path": act["path"],
+                                          "sender": act.get("sender")})
             rec = self.chat.append(act["node"], HUMAN, "stuck", reply["content"], branch=branch)
             say_line(f"#{rec['id']} {act['node']} -> human [stuck]  {one_line(reply['content'])}")
             return
-        targets = [e["to"] for e in out_edges(self.graph, act["node"])
-                   if not e.get("label") or e.get("label") == reply["outcome"]]
+        targets = destinations(self.graph, act["node"], act.get("sender"), reply["outcome"])
         rec = self.chat.append(act["node"], targets, "continue", reply["content"], outcome=reply["outcome"], branch=branch)
         label = f" [{reply['outcome']}]" if reply["outcome"] else ""
         say_line(f"#{rec['id']} {act['node']}{label} -> {', '.join(targets) or 'nobody'} {secs:.0f}s  {one_line(reply['content'])}")
