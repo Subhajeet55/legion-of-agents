@@ -26,7 +26,7 @@
     {
       "id": "builder",
       "type": "agent",
-      "provider": "codex",
+      "provider": "gemini",
       "model": null,
       "task": "Builder: do the task the lead gives you, in the folder, and only that task. Report what you changed, which files, and how you checked it.",
       "context": "inputs",
@@ -36,7 +36,7 @@
     {
       "id": "tester",
       "type": "agent",
-      "provider": "gemini",
+      "provider": "codex",
       "model": null,
       "task": "Tester: test what the lead asks you to. Run the existing tests, add tests where they are missing, and try the code by hand. Report what passed and what failed, with file names and line numbers. Do not fix the code yourself.",
       "context": "inputs",
