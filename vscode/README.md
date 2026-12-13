@@ -4,6 +4,8 @@ Let Claude, Codex, Gemini, GitHub Copilot and open models work on one goal toget
 
 This extension is a front end for the Legion of Agents command-line tool, `legion`, which does the work. Install that first: see [Install](https://github.com/Subhajeet55/legion-of-agents#install) in the main README.
 
+New to it? The [tutorial](https://github.com/Subhajeet55/legion-of-agents#tutorial-your-first-project-in-vs-code) builds a small app with a team of models, step by step.
+
 ## What you get
 
 - **Runs** view in the activity bar: every run, with what it is doing now (working, waiting for you, finished).
