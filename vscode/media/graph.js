@@ -900,6 +900,11 @@
         parseError = e.message;
       }
       renderAll();
+    } else if (m.type === 'select') { // from the tests and the screenshot script: what a click on a node does
+      const sel = m.selection;
+      selected = sel && sel.kind === 'node' && node(sel.id) ? { kind: 'node', id: sel.id } : null;
+      remember();
+      renderAll();
     } else if (m.type === 'knowledgePicked') {
       const n = node(m.node);
       if (!n || n.type !== 'knowledge' || !Array.isArray(m.files)) return;

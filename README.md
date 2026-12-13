@@ -84,7 +84,7 @@ In this tutorial a small team of models builds a to-do list app that you run in 
 - **builder** writes the code it is given.
 - **tester** tests what it is given and reports what passed and what failed.
 
-You give them a rules file that all three must follow, start the run, and watch them work. It takes about 15 minutes, most of it the models working.
+You give them a rules file that all three must follow, start the run, and watch them work. It takes about 10 minutes. When we ran it, the team's own part took under 5 minutes and 5 agent turns. The screenshots below are from that run.
 
 ### Before you start
 
@@ -108,6 +108,8 @@ You need:
 
 Note which providers are ready. You choose among them in step 5.
 
+![The Legion view in the activity bar, with the Check Providers list open: claude, codex, gemini, copilot, ollama and openrouter are ready](docs/tutorial/step2-check-providers.png)
+
 ### Step 3: Write the team's rules
 
 Rules that every agent must follow go in a file. Create a file called `RULES.md` in the folder (**File > New File…**), paste this in, and save it:
@@ -130,11 +132,7 @@ A graph is a drawing of the team: who gets the goal, and where each result goes.
 
 The graph editor opens with this team:
 
-```
-You ──> lead ──┬──> builder    reports back to lead
-               ├──> tester     reports back to lead
-               └──> output     the end of the run
-```
+![The lead-and-team graph: You, then lead, with arrows to builder, tester and output](docs/tutorial/step4-graph.png)
 
 - **lead** shows **picks 1 of 3**: each time a result comes back, it decides who works next.
 - **builder** and **tester** show **reports back**: they have no arrow out, so their result goes back to lead.
@@ -148,9 +146,11 @@ Click **lead**. In the panel on the right:
 - **Model**: leave it empty for the provider's default, or pick one from the list.
 - **Task** says what this agent does. The template's tasks already fit this tutorial, so read them but leave them as they are.
 
-Do the same for **builder** and **tester**. The template starts with claude for lead, codex for builder and gemini for tester. If only one provider is ready, choose it for all three: one model in three roles still works, because each agent gets its own task.
+![The lead's panel: Model provider claude (ready), Model left empty for claude's default, Signs in with your subscription, and its task](docs/tutorial/step5-lead-panel.png)
 
-The tester has to run the tests, so give it claude, codex, gemini or copilot. Models from OpenRouter and Ollama cannot run programs.
+Do the same for **builder** and **tester**. The template starts with claude for lead, gemini for builder and codex for tester. If only one provider is ready, choose it for all three: one model in three roles still works, because each agent gets its own task.
+
+The tester has to run the tests, so give it claude, codex or copilot: they may run Python unattended. Gemini writes files but runs no commands unless you allow them (see [What each agent may do unattended](#what-each-agent-may-do-unattended)), so it suits the builder; if it is the tester, it says which commands to run and the lead runs them, if the lead can. Models from OpenRouter and Ollama cannot run programs at all.
 
 ### Step 6: Add the knowledge base
 
@@ -159,6 +159,8 @@ The tester has to run the tests, so give it claude, codex, gemini or copilot. Mo
 3. Optional: type more rules in **Rules written here**, for example `Print a friendly message when a task number does not exist.`
 
 Every agent now gets these rules in its prompt on every turn.
+
+![The Knowledge node below the lead, with RULES.md in its Files list and a rule written in its panel; the toolbar says Ready to run](docs/tutorial/step6-knowledge.png)
 
 Now look at the toolbar. It should say **Ready to run**. If it says there are problems to fix, the list at the bottom of the panel says what they are, for example a provider that is not installed.
 
@@ -178,8 +180,10 @@ A chat panel opens, and the run's log opens in a terminal at the bottom.
 
 - Each message shows who sent it, who it is for, and what it says. Each agent has its own color.
 - You will see lead hand a task to builder, builder report back, lead hand a test task to tester, and so on, until lead sends the finished work to output.
-- The badge at the top says what is happening, for example *builder is working*. One turn can take a few minutes.
+- The badge at the top says what is happening, for example *tester is working*. A turn usually takes from 20 seconds to a minute or two.
 - **Show log** opens the terminal with every step. **Stop** stops the run. **Resume** continues a stopped run.
+
+![The chat panel while the tester works: the team and its colors at the top, the lead's task for the tester, and the log below](docs/tutorial/step8-working.png)
 
 Each agent turn uses one request of that provider's plan. This graph pauses after 30 turns, and a message from you lets it go on. To change the limit, click an empty spot of the canvas and edit **Turn limit**.
 
@@ -190,7 +194,11 @@ Each agent turn uses one request of that provider's plan. This graph pauses afte
 
 ### Step 10: Try what they built
 
-When lead sends the work to output, the badge says *finished*. Open a terminal in the folder (**Terminal > New Terminal**) and try the app:
+When lead sends the work to output, the badge says *finished*, and the last message is the lead's summary of what was built and how it was checked.
+
+![The finished run: the lead's summary of todo.py and test_todo.py, and how they were checked](docs/tutorial/step8-finished.png)
+
+Open a terminal in the folder (**Terminal > New Terminal**) and try the app:
 
 ```
 python todo.py add "Buy milk"
@@ -199,6 +207,10 @@ python todo.py done 1
 python todo.py list
 python -m unittest -q
 ```
+
+You should see something like this. The exact words are up to the team:
+
+![todo.py open in the editor, and the terminal: two tasks added, task 1 marked done, the list, and 10 tests passing](docs/tutorial/step10-try-it.png)
 
 The **Source Control** view shows every file the agents made or changed. To ask for more, type it in the chat box and send it; this reopens the run. For example: `Add a "clear" command that removes the tasks that are done.`
 
@@ -518,6 +530,8 @@ cd vscode && node test/run-integration.js # the extension inside a real VS Code 
 ```
 
 The tests use fake chat servers and never call a real model.
+
+The tutorial's screenshots come from `cd vscode && node test/run-tutorial.js` (Windows only). It does the tutorial's steps in a real VS Code window with a throwaway profile, using your real providers and their plans, and saves a screenshot at each step. With `--setup` it stops before the run, so no model is called.
 
 The CI workflow (`.github/workflows/ci.yml`) runs all three on Linux and Windows and the CLI tests on macOS, and builds both packages. See [CONTRIBUTING.md](https://github.com/Subhajeet55/legion-of-agents/blob/main/CONTRIBUTING.md) and [SECURITY.md](https://github.com/Subhajeet55/legion-of-agents/blob/main/SECURITY.md).
 
