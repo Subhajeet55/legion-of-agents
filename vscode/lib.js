@@ -225,6 +225,14 @@ function toTerminal(text) {
 }
 
 /** Is `child` the folder `parent` or inside it? */
+/** How a knowledge base names a picked file: relative to the graph file's folder (with /) when it is inside
+ *  that folder, so the graph still works when the folder moves; else the full path. */
+function knowledgePath(graphDir, file) {
+  const rel = path.relative(path.resolve(graphDir), path.resolve(file));
+  if (rel === '') return '.';
+  return !rel.startsWith('..') && !path.isAbsolute(rel) ? rel.split(path.sep).join('/') : path.resolve(file);
+}
+
 function isInside(child, parent) {
   const rel = path.relative(path.resolve(parent), path.resolve(child));
   return rel === '' || (!!rel && !rel.startsWith('..') && !path.isAbsolute(rel));
@@ -261,5 +269,5 @@ function isGistLink(text) {
 module.exports = {
   HUMAN, legionHome, runsDir, cliCandidates, readJson, parseChat, readRun, listRuns, runState, seatSpec,
   defaultRoles, uniqueName, seatNameError, suggestProvider, shorten, toTerminal, isInside, dirSize, humanSize,
-  isKeyName, isGistLink, unansweredMessage,
+  isKeyName, isGistLink, unansweredMessage, knowledgePath,
 };

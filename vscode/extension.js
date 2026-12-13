@@ -739,11 +739,11 @@ class ChatPanel {
 // ---------------------------------------------------------------- the graph editor
 
 /** Problems with a graph's text, from `legion graph check` (the CLI is the one judge of what can run). */
-async function checkGraph(text) {
+async function checkGraph(text, base) {
   const file = path.join(os.tmpdir(), `legion-check-${crypto.randomBytes(6).toString('hex')}.json`);
   fs.writeFileSync(file, text);
   try {
-    const result = await cliQuiet(['graph', 'check', '--json', file], { json: true, timeout: 30000 });
+    const result = await cliQuiet(['graph', 'check', '--json', file, ...(base ? ['--base', base] : [])], { json: true, timeout: 30000 });
     if (result === null) return { unavailable: 'Install the legion CLI to check the graph' };
     if (result.error) return { errors: [result.error.replace(file, 'the file')], warnings: [] };
     return result;
@@ -777,7 +777,7 @@ class GraphEditor {
       clearTimeout(timer);
       timer = setTimeout(async () => {
         const n = ++checking;
-        const problems = await checkGraph(document.getText());
+        const problems = await checkGraph(document.getText(), path.dirname(document.uri.fsPath));
         if (n !== checking) return; // a newer check is on its way
         entry.problems = problems;
         post({ type: 'problems', problems });
@@ -813,6 +813,22 @@ class GraphEditor {
         } else if (m.type === 'openLink') {
           const url = String(m.url || '').trim().replace(/^(?:https?:\/\/)?(?:www\.)?github\.com\//i, '');
           if (/^[A-Za-z0-9][\w.\/-]*$/.test(url)) await vscode.env.openExternal(vscode.Uri.parse(`https://github.com/${url}`));
+        } else if (m.type === 'pickKnowledge') {
+          // m.paths stands in for the dialog in the tests; either way only names go into the graph file.
+          const dir = path.dirname(document.uri.fsPath);
+          const picked = Array.isArray(m.paths) ? m.paths.map((p) => vscode.Uri.file(String(p)))
+            : await vscode.window.showOpenDialog({ canSelectFiles: !m.folder, canSelectFolders: !!m.folder, canSelectMany: true,
+              defaultUri: vscode.Uri.file(dir), openLabel: 'Add to the knowledge base',
+              title: m.folder ? 'Folders whose text files every agent reads' : 'Files every agent reads' });
+          if (picked && picked.length) {
+            post({ type: 'knowledgePicked', node: String(m.node), files: picked.map((u) => lib.knowledgePath(dir, u.fsPath)) });
+          }
+        } else if (m.type === 'openKnowledge') {
+          const name = String(m.path || '').replace(/^~(?=$|[\\/])/, os.homedir());
+          const target = path.resolve(path.dirname(document.uri.fsPath), name);
+          if (!fs.existsSync(target)) vscode.window.showWarningMessage(`Legion: there is no ${m.path} (paths are read from the graph file's folder).`);
+          else if (fs.statSync(target).isDirectory()) await vscode.commands.executeCommand('revealInExplorer', vscode.Uri.file(target));
+          else await vscode.window.showTextDocument(vscode.Uri.file(target), { preview: true, viewColumn: vscode.ViewColumn.Beside });
         } else if (m.type === 'openText') {
           await vscode.commands.executeCommand('vscode.openWith', document.uri, 'default');
         } else if (m.type === 'share') {

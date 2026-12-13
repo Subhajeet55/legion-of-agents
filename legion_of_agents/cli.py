@@ -323,6 +323,13 @@ def cmd_setup(args):
         print(green(f"Saved to {path}"))
 
 
+def graph_base(ref, base=None):
+    """The folder a graph's knowledge base is read from: --base, else the graph file's folder, else here."""
+    if base:
+        return Path(base).resolve()
+    return Path(ref).resolve().parent if Path(ref).is_file() else Path.cwd()
+
+
 def load_graph_arg(ref):
     """--graph: a graph file, or the name of a built-in template."""
     try:
@@ -343,7 +350,8 @@ def cmd_new_graph(args, watch_after):
     settings = {"max_turns": args.max_turns} if args.max_turns else {}
     workspace = "." if args.here else args.workspace
     try:
-        run_dir = graph.create_graph_run(args.goal, g, settings, name=args.name, workspace=workspace)
+        run_dir = graph.create_graph_run(args.goal, g, settings, name=args.name, workspace=workspace,
+                                         base=graph_base(args.graph))
     except ValueError as e:
         raise SystemExit(f"this graph cannot run: {e}")
     if getattr(args, "json", False):
@@ -496,7 +504,7 @@ def cmd_graph(args):
         print(dim("\nOpen one:  legion graph open LINK"))
     elif args.graph_command in ("check", "show"):
         g = load_graph_arg(args.file)
-        errors, warnings = graph.problems(g)
+        errors, warnings = graph.problems(g, graph_base(args.file, args.base))
         if args.json:
             emit({"errors": errors, "warnings": warnings})
             return
@@ -564,6 +572,10 @@ def cmd_open_shared(args):
             print(f"  {t['node']}: {t['link']}")
     if info["api_key"]:
         print(yellow(f"These agents use an API key, paid per use: {', '.join(info['api_key'])}"))
+    if info["knowledge"]:
+        print(yellow("Its knowledge base reads these files; put your own copies next to the graph file:"))
+        for k in info["knowledge"]:
+            print(f"  {k['node']}: {k['file']}")
     for e in info["errors"]:
         print(red(f"error: {e}"))
     print(dim(f"Read the agents' tasks before you run it:  legion graph show {info['path']}"))
@@ -952,6 +964,7 @@ def main(argv=None):
     for name, text in (("check", "check a graph file for problems"), ("show", "print a graph file as text")):
         q = with_json(gsub.add_parser(name, help=text))
         q.add_argument("file", help="a graph file, or a template name")
+        q.add_argument("--base", metavar="DIR", help="read the knowledge base's files from DIR (default: the graph file's folder)")
     p = with_json(sub.add_parser("auth", help="sign-ins and API keys (kept in the system's password store)"))
     asub = p.add_subparsers(dest="auth_command", metavar="action")
     with_json(asub.add_parser("status", help="what is signed in and which keys are saved (the default)"))

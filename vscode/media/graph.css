@@ -81,6 +81,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 .type-check { --accent: var(--vscode-charts-yellow); }
 .type-choose { --accent: var(--vscode-charts-purple); }
 .type-output { --accent: var(--vscode-testing-iconPassed); }
+.type-knowledge { --accent: var(--vscode-charts-green); border-style: double; border-width: 3px; }
 .node-head { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; overflow: hidden; }
 .node-head .kind { font-size: 0.75em; text-transform: uppercase; letter-spacing: 0.05em; color: var(--accent); font-weight: 600; }
 .node-head .name { overflow: hidden; text-overflow: ellipsis; }

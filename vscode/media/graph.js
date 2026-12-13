@@ -6,8 +6,8 @@
   const vscode = acquireVsCodeApi();
   const app = document.getElementById('app');
   const SVG = 'http://www.w3.org/2000/svg';
-  const SIZE = { agent: [210, 96], human: [140, 56], check: [190, 66], choose: [160, 60], output: [140, 56] };
-  const TYPE_TEXT = { human: 'You', agent: 'Agent', check: 'Check', choose: 'Choose', output: 'Output' };
+  const SIZE = { agent: [210, 96], human: [140, 56], check: [190, 66], choose: [160, 60], output: [140, 56], knowledge: [210, 100] };
+  const TYPE_TEXT = { human: 'You', agent: 'Agent', check: 'Check', choose: 'Choose', output: 'Output', knowledge: 'Knowledge' };
   const NAME_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
   const RESERVED = ['human', 'system', 'orchestrator'];
   const PROVIDERS = ['claude', 'codex', 'gemini', 'copilot', 'ollama', 'openrouter', 'openai-compatible'];
@@ -242,6 +242,41 @@
     ];
   }
 
+  function knowledgeCount(n) {
+    return (Array.isArray(n.files) ? n.files.length : 0) + (typeof n.text === 'string' && n.text.trim() ? 1 : 0);
+  }
+
+  /** The knowledge base's panel: files and folders (picked in VS Code's own dialog), and rules written here. */
+  function knowledgeFields(n) {
+    const list = Array.isArray(n.files) ? n.files : [];
+    const changed = (next) => {
+      n.files = next;
+      commit();
+      renderCanvas();
+      renderInspector();
+    };
+    const rows = list.map((f, i) => h('li', { class: 'tool' },
+      h('a', { href: '#', title: `Open ${f}`, text: f,
+        onclick: (ev) => { ev.preventDefault(); vscode.postMessage({ type: 'openKnowledge', path: f }); } }),
+      h('button', { class: 'icon', title: 'Take it out of the knowledge base (the file stays)', 'aria-label': `Remove ${f}`, text: '×',
+        onclick: () => changed(list.filter((_, j) => j !== i)) })));
+    const pick = (folder) => vscode.postMessage({ type: 'pickKnowledge', node: n.id, folder });
+    return [
+      h('p', { class: 'help', text: 'Rules, limits and facts for the whole team. Every agent gets them in its prompt on every turn; it needs no arrows.' }),
+      h('h3', { text: 'Files' }),
+      rows.length ? h('ul', { class: 'tools' }, rows) : h('p', { class: 'help', text: 'No files yet.' }),
+      h('div', { class: 'tool-add' },
+        h('button', { class: 'secondary', id: 'f-kfiles', onclick: () => pick(false), text: 'Add files…' }),
+        h('button', { class: 'secondary', id: 'f-kfolder', onclick: () => pick(true), text: 'Add a folder…' })),
+      h('p', { class: 'help', text: 'Text files: .md, .txt, .json, code. A folder means the text files in it. Paths are read from the graph file\'s folder. The files are read when a run starts, so later edits apply to the next run.' }),
+      field('Rules written here', textInput('f-ktext', n.text, update((v) => {
+        if (v.trim()) n.text = v;
+        else delete n.text;
+      }), { area: true, attrs: { rows: '6', placeholder: 'For example: Use Python 3.12 and the standard library only. Keep every file under 300 lines. Never touch the migrations folder.' } }),
+      'Shared with the graph if you share it; the files are not (only their names).'),
+    ];
+  }
+
   function nameError(name, current) {
     if (!NAME_RE.test(name || '')) return 'Use up to 32 lowercase letters, digits, - and _';
     if (RESERVED.includes(name)) return `"${name}" is reserved`;
@@ -252,10 +287,11 @@
   // ---------------------------------------------------------------- changes
 
   function addNode(type) {
-    const base = { agent: 'agent', check: 'tests', choose: 'pick', output: 'output' }[type];
+    const base = { agent: 'agent', check: 'tests', choose: 'pick', output: 'output', knowledge: 'knowledge' }[type];
     const n = Object.assign({ id: uniqueId(base), type }, freeSpot(type));
     if (type === 'agent') Object.assign(n, { provider: 'claude', model: null, task: '', context: 'inputs' });
     if (type === 'check') n.command = '';
+    if (type === 'knowledge') n.files = [];
     graph.nodes.push(n);
     selected = { kind: 'node', id: n.id };
     remember();
@@ -273,7 +309,8 @@
     const b = node(to);
     if (!a || !b) return;
     let why = null;
-    if (from === to) why = 'A node cannot send to itself.';
+    if (a.type === 'knowledge' || b.type === 'knowledge') why = 'A knowledge base needs no arrows: every agent reads it.';
+    else if (from === to) why = 'A node cannot send to itself.';
     else if (b.type === 'human') why = 'Nothing goes to the human by arrow: an agent that is stuck asks you in the chat.';
     else if (a.type === 'output') why = 'The output node ends the run, so no arrow leaves it.';
     else if (graph.edges.some((e) => e.from === from && e.to === to)) why = `There is already an arrow from ${from} to ${to}.`;
@@ -452,11 +489,20 @@
     else if (n.type === 'check') sub = n.command ? `runs: ${shorten(n.command, 34)}` : 'No command yet';
     else if (n.type === 'choose') sub = 'You keep the best result';
     else if (n.type === 'output') sub = 'End of the run';
+    else if (n.type === 'knowledge') {
+      const files = Array.isArray(n.files) ? n.files : [];
+      const written = typeof n.text === 'string' && n.text.trim();
+      sub = 'Every agent reads it';
+      const names = files.map((f) => String(f).replace(/[\\/]+$/, '').split(/[\\/]/).pop() + (/[\\/]$/.test(f) ? '/' : ''));
+      body = h('div', { class: 'node-task', text: files.length || written
+        ? [written ? 'rules written here' : null, ...names].filter(Boolean).join(', ')
+        : 'Empty: add files or write rules' });
+    }
     const par = n.type !== 'check' && parallelCount(n.id) > 1;
     const picks = !par && choiceCount(n.id) > 1;
     const back = givers(n.id);
     const el = h('div', {
-      class: `node type-${n.type}${isSel ? ' selected' : ''}${n.type === 'agent' && !n.task ? ' incomplete' : ''}`,
+      class: `node type-${n.type}${isSel ? ' selected' : ''}${(n.type === 'agent' && !n.task) || (n.type === 'knowledge' && !knowledgeCount(n)) ? ' incomplete' : ''}`,
       style: { left: `${n.x}px`, top: `${n.y}px`, width: `${w}px`, height: `${hh}px` },
       'data-id': n.id,
       onmousedown: (ev) => startMove(ev, n),
@@ -472,7 +518,7 @@
     h('div', { class: 'node-sub' }, sub, back.length ? h('span', { class: 'back',
       title: `No arrow out: its result goes back to ${back.join(' or ')}, whichever gave it the work`, text: ' · ↩ reports back' }) : null),
     body,
-    n.type !== 'output' ? h('div', { class: 'port', title: 'Drag from here to another node to connect them',
+    n.type !== 'output' && n.type !== 'knowledge' ? h('div', { class: 'port', title: 'Drag from here to another node to connect them',
       onmousedown: (ev) => startConnect(ev, n) }) : null);
     return el;
   }
@@ -605,7 +651,8 @@
         h('li', { text: 'An agent with several arrows hands its result to one of them and decides which each time, like a lead handing out tasks. An agent with no arrow out reports back to the agent that gave it the work.' }),
         h('li', { text: 'Labels on arrows name the choices (for example approved or changes needed). That is how review loops work.' }),
         h('li', { text: 'To run several agents at once instead, set the agent\'s "Hands its result to" to all of them: each works in its own copy of the folder, and a Choose node lets you keep the best result. Two or more arrows from the human node always start in parallel.' }),
-        h('li', { text: 'A Check runs a command, such as your tests, and follows its pass or fail arrow.' })),
+        h('li', { text: 'A Check runs a command, such as your tests, and follows its pass or fail arrow.' }),
+        h('li', { text: 'A Knowledge node holds files and rules every agent reads, such as your team\'s rules and limits. It needs no arrows.' })),
     ];
   }
 
@@ -684,6 +731,8 @@
           onchange: (ev) => { n.can_write = ev.target.checked; commit(); } });
         parts.push(h('label', { class: 'check' }, box, ' Can write files (it has no tools; it sends files back in its reply)'));
       }
+    } else if (n.type === 'knowledge') {
+      parts.push(...knowledgeFields(n));
     } else if (n.type === 'check') {
       parts.push(field('Command', textInput('f-command', n.command, update((v) => { n.command = v; }),
         { attrs: { placeholder: 'python -m pytest -q   or   npm test' } }),
@@ -717,7 +766,7 @@
           h('span', { class: 'muted', text: e.label ? ` when "${e.label}"` : par ? ' (in parallel)' : picks ? ' (when it picks this one)' : ' (always)' })))));
     } else if (givers(n.id).length) {
       parts.push(h('p', { class: 'help', text: `No arrow out: its result goes back to ${givers(n.id).join(' or ')}, whichever gave it the work. Drag from the dot on its right edge to send it somewhere else instead.` }));
-    } else if (n.type !== 'output') {
+    } else if (n.type !== 'output' && n.type !== 'knowledge') {
       parts.push(h('p', { class: 'help', text: 'No arrows out yet. Drag from the dot on its right edge to the next node.' }));
     }
     if (n.type !== 'human') parts.push(h('button', { class: 'danger', onclick: removeSelected, text: 'Delete node' }));
@@ -796,6 +845,7 @@
       add('check', '+ Check', 'Runs a command, such as your tests: pass or fail'),
       add('choose', '+ Choose', 'You keep the best of the parallel results'),
       add('output', '+ Output', 'The end of the run'),
+      add('knowledge', '+ Knowledge', 'Files and rules every agent reads: your rules, limits and facts'),
       h('span', { id: 'notice', class: 'notice', text: notice }),
       h('span', { id: 'status', class: 'status' }),
       h('button', { class: 'secondary', onclick: () => vscode.postMessage({ type: 'openText' }), text: 'Edit as JSON' }),
@@ -849,6 +899,16 @@
       } catch (e) {
         parseError = e.message;
       }
+      renderAll();
+    } else if (m.type === 'knowledgePicked') {
+      const n = node(m.node);
+      if (!n || n.type !== 'knowledge' || !Array.isArray(m.files)) return;
+      const list = Array.isArray(n.files) ? n.files : [];
+      const added = m.files.filter((f) => typeof f === 'string' && f && !list.includes(f));
+      if (!added.length) return;
+      n.files = list.concat(added);
+      say(`Every agent will read ${added.length === 1 ? added[0] : `${added.length} more files`}.`);
+      commit();
       renderAll();
     } else if (m.type === 'problems') {
       problems = m.problems;

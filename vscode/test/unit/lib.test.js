@@ -139,3 +139,13 @@ test('a message you sent that nobody answered yet', () => {
   assert.strictEqual(lib.unansweredMessage(dir), 1);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('a knowledge base names files inside the graph folder relative to it, others in full', () => {
+  const dir = path.resolve(os.tmpdir(), 'project');
+  assert.strictEqual(lib.knowledgePath(dir, path.join(dir, 'RULES.md')), 'RULES.md');
+  assert.strictEqual(lib.knowledgePath(dir, path.join(dir, 'docs', 'team', 'limits.md')), 'docs/team/limits.md');
+  assert.strictEqual(lib.knowledgePath(dir, dir), '.');
+  const outside = path.resolve(os.tmpdir(), 'elsewhere', 'rules.md');
+  assert.strictEqual(lib.knowledgePath(dir, outside), outside);
+  assert.strictEqual(lib.knowledgePath(dir, path.resolve(os.tmpdir(), 'project-two', 'a.md')), path.resolve(os.tmpdir(), 'project-two', 'a.md'));
+});

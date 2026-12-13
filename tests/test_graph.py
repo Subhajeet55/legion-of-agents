@@ -82,6 +82,49 @@ class Validation(unittest.TestCase):
         team = {"nodes": [h, a, dict(a, id="w"), out], "edges": [e("human", "a"), e("a", "w"), e("a", "end")]}
         self.assertEqual(graph.problems(team), ([], []))
 
+    def test_knowledge_base_checks(self):
+        h, out = {"id": "human", "type": "human"}, {"id": "end", "type": "output"}
+        a = {"id": "a", "type": "agent", "provider": "claude", "task": "x"}
+        edges = [e("human", "a"), e("a", "end")]
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d)
+            (base / "RULES.md").write_text("Use Python 3.12.\n", encoding="utf-8")
+            (base / "docs" / ".git").mkdir(parents=True)
+            (base / "docs" / "limits.md").write_text("At most 200 lines a file.", encoding="utf-8")
+            (base / "docs" / "style.txt").write_text("\ufeffSnake case.", encoding="utf-8")
+            (base / "docs" / ".git" / "HEAD").write_text("ref: main", encoding="utf-8")  # hidden folders are skipped
+            (base / "logo.png").write_bytes(b"\x89PNG\r\n\x00\x00")
+            (base / "keys.md").write_text("token sk-ant-" + "a" * 40, encoding="utf-8")
+
+            def check(kb, more_edges=()):
+                return graph.problems({"nodes": [h, a, out, dict(kb, id="kb", type="knowledge")],
+                                       "edges": edges + list(more_edges)}, base)
+            self.assertEqual(check({"files": ["RULES.md", "docs"], "text": "Be brief."}), ([], []))
+            parts, _ = graph.knowledge_sources({"nodes": [{"id": "kb", "type": "knowledge", "files": ["RULES.md", "docs/"],
+                                                           "text": " Be brief. "}]}, base)
+            self.assertEqual([(t, x) for _, t, x in parts], [
+                ("written in the graph (kb)", "Be brief."), ("RULES.md", "Use Python 3.12."),
+                ("docs/limits.md", "At most 200 lines a file."), ("docs/style.txt", "Snake case.")])
+            text = graph.knowledge_text(parts)
+            self.assertTrue(text.startswith("KNOWLEDGE BASE\n"))
+            self.assertIn("--- docs/limits.md ---\nAt most 200 lines a file.", text)
+            self.assertEqual(graph.knowledge_text([]), "")
+            self.assertEqual(check({"files": [str(base / "RULES.md")]}), ([], []))  # an absolute path
+            self.assertIn("add files to the knowledge base", check({})[0][0])
+            self.assertIn("no file or folder nope.md (paths are read from the graph file's folder)",
+                          check({"files": ["nope.md"]})[0][0])
+            self.assertIn("logo.png is not a text file", check({"files": ["logo.png"]})[0][0])
+            self.assertIn("files must be a list", check({"files": "RULES.md"})[0][0])
+            self.assertIn("keys.md in the knowledge base looks like it holds a key", check({"files": ["keys.md"]})[0][0])
+            self.assertIn("takes no arrows", check({"text": "x"}, [e("kb", "a")])[0][0])
+            self.assertIn("takes no arrows", check({"text": "x"}, [e("a", "kb")])[0][0])
+            (base / "big.md").write_text("x" * (graph.KNOWLEDGE_WARN + 1), encoding="utf-8")
+            self.assertIn("uses your plan limits faster", check({"files": ["big.md"]})[1][0])
+            (base / "big.md").write_text("x" * (graph.KNOWLEDGE_LIMIT + 1), encoding="utf-8")
+            self.assertIn("the limit is", check({"files": ["big.md"]})[0][0])
+            listed = graph.describe({"nodes": [dict(id="kb", type="knowledge", files=["RULES.md"], text="x")], "edges": []})
+            self.assertIn("knowledge base, every agent reads it: rules written here, RULES.md", listed)
+
     def test_where_results_go(self):
         h, out = {"id": "human", "type": "human"}, {"id": "end", "type": "output"}
         lead, w1, w2 = agent("lead", "m"), agent("w1", "m"), agent("w2", "m")
@@ -279,6 +322,39 @@ class GraphRuns(TempHome):
         self.assertIn("Build add(a, b) in calc.py", prompts["b"][0])
         self.assertIn("wrote calc.py", prompts["l"][1])  # the builder's report reached the lead
         self.assertIn("add(2, 3) == 5: passed", prompts["l"][2])
+
+    def test_every_agent_reads_the_knowledge_base(self):
+        rules = Path(self.home) / "project" / "RULES.md"
+        rules.parent.mkdir()
+        rules.write_text("Never use global variables.", encoding="utf-8")
+        lead_says = iter([reply("builder", content="Build it"), reply("end", content="done")])
+        prompts = {"l": [], "b": []}
+
+        def respond(body):
+            prompts[body["model"]].append(body["messages"][0]["content"])
+            if body["model"] == "b":
+                rules.write_text("Edited during the run.", encoding="utf-8")  # the run keeps the copy it read
+                return reply(content="built")
+            return next(lead_says)
+        url = self.serve(respond)
+        g = make_graph(url, [agent("lead", "l"), agent("builder", "b"), {"id": "end", "type": "output"},
+                             {"id": "rules", "type": "knowledge", "files": ["RULES.md"], "text": "Answer in English."}],
+                       [e("human", "lead"), e("lead", "builder"), e("lead", "end")])
+        with self.assertRaisesRegex(ValueError, "no file or folder RULES.md"):
+            graph.create_graph_run("x", g)  # read from the current folder: not there
+        run_dir = graph.create_graph_run("a tool", g, base=rules.parent)
+        self.assertEqual(run(run_dir), "finished")
+        for p in prompts["l"] + prompts["b"]:
+            self.assertIn("KNOWLEDGE BASE", p)
+            self.assertIn("--- RULES.md ---\nNever use global variables.", p)
+            self.assertIn("--- written in the graph (rules) ---\nAnswer in English.", p)
+            self.assertNotIn("Edited during the run", p)
+        self.assertEqual(len(prompts["l"]), 2)
+        self.assertLess(prompts["b"][0].index("KNOWLEDGE BASE"), prompts["b"][0].index("YOUR FOLDER"))
+        self.assertIn("Never use global variables.", (run_dir / "knowledge.md").read_text(encoding="utf-8"))
+        meta = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+        self.assertEqual([k["source"] for k in meta["knowledge"]], ["written in the graph (rules)", "RULES.md"])
+        self.assertEqual([s["name"] for s in meta["team"]], ["lead", "builder"])  # a knowledge base is not a seat
 
     def test_a_stuck_worker_still_reports_back_after_you_answer(self):
         answers = {"l": iter([reply("builder", content="Build it"), reply("end", content="done")]),
