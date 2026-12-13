@@ -125,7 +125,7 @@ function runState(run, watching) {
   if (run.kind === 'graph') return graphRunState(run, watching);
   const last = run.messages[run.messages.length - 1];
   const seats = run.team.map((s) => s.name);
-  if (last && last.to === HUMAN) return { key: 'waiting', text: 'waiting for you' };
+  if (last && last.to === HUMAN) return { key: 'waiting', text: Array.isArray(last.ask) ? 'waiting for your OK' : 'waiting for you' };
   if (watching) {
     if (last && seats.includes(last.to)) return { key: 'working', text: `${last.to} is working`, seat: last.to };
     return { key: 'watching', text: 'watching' };
@@ -140,6 +140,7 @@ function graphRunState(run, watching) {
     return { key: 'working', text: `${names.join(', ')} ${names.length > 1 ? 'are' : 'is'} working`, seat: names.join(', ') };
   }
   if (run.waiting.some((w) => w.kind === 'choose')) return { key: 'waiting', text: 'waiting for your choice' };
+  if (run.waiting.some((w) => Array.isArray(w.ask))) return { key: 'waiting', text: 'waiting for your OK' };
   if (run.waiting.length || run.paused) return { key: 'waiting', text: 'waiting for you' };
   if (watching) return { key: 'watching', text: 'watching' };
   return { key: 'paused', text: 'paused' };

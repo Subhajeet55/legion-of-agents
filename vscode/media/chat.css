@@ -98,6 +98,11 @@ textarea:focus, select:focus { outline: 1px solid var(--vscode-focusBorder); out
 
 .pill.outcome { color: var(--vscode-charts-orange); }
 .pill.choose { color: var(--vscode-charts-purple); }
+.pill.ask { color: var(--vscode-charts-yellow); }
+.ask { margin-top: 8px; padding: 6px 10px; border: 1px solid var(--vscode-charts-yellow); border-radius: 4px;
+  display: flex; flex-direction: column; gap: 6px; }
+.ask pre { margin: 0; }
+.ask .row { display: flex; gap: 6px; flex-wrap: wrap; }
 .branch { font-size: 0.85em; }
 .choices { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
 .choice { border: 1px solid var(--vscode-panel-border); border-left: 3px solid var(--seat); border-radius: 0 4px 4px 0; padding: 6px 10px; display: flex; flex-direction: column; gap: 6px; }

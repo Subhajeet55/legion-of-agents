@@ -12,6 +12,8 @@ import hashlib
 import json
 import os
 import re
+import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -327,7 +329,7 @@ SHARED FOLDER CONTENTS
 WRITE_RULE = ('To create or change files, add a "files" list to your JSON object: '
               '[{"path": "relative/path.py", "content": "<the whole file>"}]. Each entry replaces the whole file, and '
               'paths are relative to the shared folder. Leave "files" out if you change nothing. The orchestrator '
-              'writes the files for you but cannot run anything, so ask the next participant to run the tests.')
+              'writes the files for you before anything you ask to run is run.')
 READ_ONLY_RULE = 'You can only read. Describe any change you want in "content" instead of writing it.'
 
 
@@ -367,13 +369,15 @@ def build_prompt(seat_name, team, msgs, meta, settings):
         last_id=msgs[-1]["id"], choices=", ".join(choices), check_line=check_line)
 
 
-def reply_schema(choices, with_files=False):
+def reply_schema(choices, with_files=False, with_ask=False):
     schema = {"type": "object",
               "properties": {"to": {"type": "string", "enum": choices},
                              "status": {"type": "string", "enum": list(STATUSES)},
                              "content": {"type": "string"}},
               "required": ["to", "status", "content"],
               "additionalProperties": False}
+    if with_ask:
+        schema["properties"]["ask_to_run"] = ASK_SCHEMA
     if with_files:  # only for chat-API seats (Ollama, OpenRouter, ...) that may write files
         schema["properties"]["files"] = {
             "type": "array",
@@ -476,6 +480,92 @@ def validate(reply, choices):
     return {"to": HUMAN if status == "stuck" else to, "status": status, "content": content.strip()}, None
 
 
+# ---------------------------------------------------------------- commands an agent asks the human to run
+
+ASK_SCHEMA = {"type": "array", "items": {"type": "string"}}
+ASK_LIMIT = 3
+SHELL_OPERATORS = re.compile(r"&&|\|\||[;|<>`\n\r]|\$\(")
+CMD_SPECIAL = re.compile(r"[&|<>^%!]")  # what cmd.exe would act on, for a program that only runs through it
+
+
+def can_ask(seat):
+    """Whether an agent may ask the human to run commands for it: it cannot run them all itself."""
+    return seat["kind"] in providers.NO_TOOL_KINDS or providers.allowed_commands(seat) is not None
+
+
+def asked_commands(parsed):
+    """The command lines a reply asks the human to run ("ask_to_run"), and the ones that cannot be run as asked."""
+    raw = parsed.get("ask_to_run") if isinstance(parsed, dict) else None
+    if isinstance(raw, str):
+        raw = [raw]
+    if not isinstance(raw, list):
+        return [], []
+    ok, bad = [], []
+    for line in raw:
+        if not isinstance(line, str) or not line.strip():
+            continue
+        line = line.strip()
+        if len(line) > 500 or SHELL_OPERATORS.search(line):
+            bad.append(line)
+        elif line not in ok:
+            ok.append(line)
+    return ok[:ASK_LIMIT], bad + ok[ASK_LIMIT:]
+
+
+def ask_note(bad):
+    return ("\n\n[orchestrator: not run, since each entry must be one simple command with no &&, ;, | or "
+            f"redirection, and at most {ASK_LIMIT} entries: {'; '.join(one_line(b, 100) for b in bad)}]") if bad else ""
+
+
+def run_asked(line, folder, timeout):
+    """Run one command line the human allowed, in folder, without a shell. Returns (exit code or None, output)."""
+    try:
+        if os.name == "nt":  # Windows programs split their own command line, as they would in a terminal
+            args, shell = line, False
+            m = re.match(r'\s*"([^"]*)"|\s*(\S+)', line)
+            first = (m.group(1) if m.group(1) is not None else m.group(2)) if m else ""
+            exe = shutil.which(first) or first
+            if exe.lower().endswith((".cmd", ".bat")):  # npm and the like, which run only through cmd.exe
+                if CMD_SPECIAL.search(line):
+                    return None, "not run: it starts a .cmd program, and the line has characters cmd.exe would act on"
+                shell = True
+        else:
+            args, shell = shlex.split(line), False
+        p = subprocess.run(args, shell=shell, cwd=str(folder), capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=timeout, env=providers.clean_env(), stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        return None, f"it did not finish within {timeout}s and was stopped"
+    except (OSError, ValueError) as e:
+        return None, f"it could not start: {e}"
+    return p.returncode, (p.stdout or "") + (p.stderr or "")
+
+
+def run_all_asked(lines, folder, timeout):
+    return [(line, *run_asked(line, folder, timeout)) for line in lines]
+
+
+def ran_text(results, folder):
+    out = [f"The human allowed it, so the orchestrator ran it in {folder}:"]
+    for line, code, output in results:
+        out.append(f"\n$ {line}\n" + ("exit code " + str(code) if code is not None else "not run to the end")
+                   + f"\n```\n{tail(output, 4000).strip() or '(no output)'}\n```")
+    out.append("\nCarry on with your task.")
+    return "\n".join(out)
+
+
+def pending_asks(run_dir):
+    """The agent messages whose commands wait for the human's answer, oldest first."""
+    run_dir = Path(run_dir)
+    msgs = Chat(run_dir).read()
+    if ((read_json(run_dir / "run.json", {}) or {}).get("kind")) == "graph":
+        ids = {w.get("msg") for w in load_state(run_dir).get("waiting") or [] if w.get("ask")}
+        answered = {(m.get("permission") or {}).get("ask") for m in msgs
+                    if m["from"] == HUMAN and isinstance(m.get("permission"), dict)}
+        return [m for m in msgs if m["id"] in ids - answered]
+    last = msgs[-1] if msgs else None
+    return [last] if last and last.get("ask") and last.get("to") == HUMAN else []
+
+
 # ---------------------------------------------------------------- one agent turn
 
 def do_turn(seat_name, team, settings, msgs, run_dir, meta, turn_no):
@@ -488,9 +578,10 @@ def do_turn(seat_name, team, settings, msgs, run_dir, meta, turn_no):
     turn_dir.mkdir(exist_ok=True)
     prompt = build_prompt(seat_name, team, msgs, meta, settings)
     writes_files = kind in providers.NO_TOOL_KINDS and bool(seat.get("can_write"))
+    asks = can_ask(seat)
     if kind in providers.NO_TOOL_KINDS:
         prompt += NO_TOOLS.format(write_rule=WRITE_RULE if writes_files else READ_ONLY_RULE,
-                                  snapshot=snapshot(workspace, seat.get("snapshot_chars", 60000)))
+                                  snapshot=snapshot(workspace, seat.get("snapshot_chars", 60000))) + providers.ASK_NOTE
     else:
         prompt += providers.limits_note(seat)
     error, refused, total = None, False, 0.0
@@ -499,7 +590,7 @@ def do_turn(seat_name, team, settings, msgs, run_dir, meta, turn_no):
         if attempt == 2:
             prompt += (REFUSED_RETRY if refused else MALFORMED_RETRY).format(error=error)
         ctx = {"workspace": workspace, "turn_dir": turn_dir, "tag": tag,
-               "schema": reply_schema(choices, with_files=writes_files),
+               "schema": reply_schema(choices, with_files=writes_files, with_ask=asks),
                "timeout": settings.get("turn_timeout_seconds", 1800)}
         try:
             value, raw, secs = adapter(seat, prompt, ctx)
@@ -519,13 +610,17 @@ def do_turn(seat_name, team, settings, msgs, run_dir, meta, turn_no):
                 note = f"[orchestrator: wrote {', '.join(written) or 'no files'} for {seat_name}"
                 note += f"; refused unsafe paths {refused}]" if refused else "]"
                 reply["content"] += "\n\n" + note
+            if asks:
+                lines, bad = asked_commands(parsed)
+                reply.update({"ask": lines} if lines else {})
+                reply["content"] += ask_note(bad)
             return reply, total
     raise TurnError(f"{error} (twice)" if refused else f"reply was malformed twice: {error}")
 
 
 REFUSED_RETRY = ("\n\nYOUR PREVIOUS TURN ENDED EARLY: {error}.\nThis seat cannot run that. Do the work with your "
-                 "file tools only (listing, reading and writing files), then send the JSON object. Say in your "
-                 "content what should be run, and by whom.")
+                 "file tools only (listing, reading and writing files), then send the JSON object. If your task "
+                 'needs that command, put it in "ask_to_run" as described above, and the human is asked.')
 MALFORMED_RETRY = ("\n\nYOUR PREVIOUS REPLY WAS REJECTED: {error}.\nDo not redo the work. Send the JSON object again in "
                    "the required form, with the same message (and the same files, if you sent any).")
 
@@ -571,7 +666,10 @@ def handle(last, msgs, chat, run_dir, meta, state):
         say_line(f"#{last['id']} is for you. Waiting: reply with  legion say \"...\"")
         return None
     if to not in names:
-        chat.append(SYSTEM, HUMAN, "stuck", f"Message #{last['id']} is addressed to {to!r}, which is not on the team {names}.")
+        if to != SYSTEM:
+            chat.append(SYSTEM, HUMAN, "stuck", f"Message #{last['id']} is addressed to {to!r}, which is not on the team {names}.")
+        return None
+    if run_allowed(last, msgs, chat, run_dir, meta, state):
         return None
 
     state["finished"] = False  # a message to a seat after the end (from you) reopens the run
@@ -595,6 +693,17 @@ def handle(last, msgs, chat, run_dir, meta, state):
         return None
     state["turns"] += 1
     state["stall"] = state["stall"] + 1 if fingerprint(workspace) == before else 0
+    if reply.get("ask"):  # it needs commands run first: they are run if you allowed them for this run, or you are asked
+        state["stall"] = 0
+        if all(line in state.setdefault("approved", {}).get(to, []) for line in reply["ask"]):
+            rec = chat.append(to, SYSTEM, "continue", reply["content"], ask=reply["ask"])
+            say_line(f"#{rec['id']} {to} asks to run {'; '.join(reply['ask'])}; you allowed that for this run")
+            run_for(to, reply["ask"], chat, run_dir, meta)
+        else:
+            rec = chat.append(to, HUMAN, "stuck", reply["content"], ask=reply["ask"])
+            say_line(f"#{rec['id']} {to} asks you to run: {'; '.join(reply['ask'])}  "
+                     "(answer in the chat, or: legion allow / legion deny)")
+        return None
     rec = chat.append(to, reply["to"], reply["status"], reply["content"])
     say_line(f"#{rec['id']} {to} -> {rec['to']} [{rec['status']}] {secs:.0f}s  {one_line(rec['content'])}")
 
@@ -618,6 +727,30 @@ def handle(last, msgs, chat, run_dir, meta, state):
         chat.append(SYSTEM, HUMAN, "stuck",
                     f"No file in the shared folder changed in the last {stall_limit} turns. Paused; add a message to continue.")
     return None
+
+
+def run_allowed(last, msgs, chat, run_dir, meta, state):
+    """The human allowed the commands in the message before this one: run them, and give the agent the output.
+    Only the commands the agent asked for are run, whatever the answer says."""
+    perm = last.get("permission") if last["from"] == HUMAN else None
+    if not isinstance(perm, dict) or not perm.get("run"):
+        return False
+    asked = next((m for m in msgs if m["id"] == perm.get("ask")), None)
+    if not asked or not asked.get("ask") or asked["from"] != last["to"] or asked["id"] != last["id"] - 1:
+        return False
+    if perm.get("always"):
+        approved = state.setdefault("approved", {}).setdefault(asked["from"], [])
+        approved += [line for line in asked["ask"] if line not in approved]
+    run_for(asked["from"], asked["ask"], chat, run_dir, meta)
+    return True
+
+
+def run_for(seat_name, lines, chat, run_dir, meta):
+    folder = workspace_of(run_dir, meta)
+    say_line(f"running for {seat_name}: {'; '.join(lines)}")
+    results = run_all_asked(lines, folder, meta["settings"].get("check_timeout_seconds", 600))
+    rec = chat.append(SYSTEM, seat_name, "continue", ran_text(results, folder), ran=[c for _, c, _ in results])
+    say_line(f"#{rec['id']} orchestrator -> {seat_name}: ran it (exit {', '.join(str(c) for _, c, _ in results)})")
 
 
 def watch(run_dir):

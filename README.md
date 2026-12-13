@@ -150,7 +150,7 @@ Click **lead**. In the panel on the right:
 
 Do the same for **builder** and **tester**. The template starts with claude for lead, gemini for builder and codex for tester. If only one provider is ready, choose it for all three: one model in three roles still works, because each agent gets its own task.
 
-The tester has to run the tests, so give it claude, codex or copilot: they may run Python unattended. Gemini writes files but runs no commands unless you allow them (see [What each agent may do unattended](#what-each-agent-may-do-unattended)), so it suits the builder; if it is the tester, it says which commands to run and the lead runs them, if the lead can. Models from OpenRouter and Ollama cannot run programs at all.
+The tester has to run the tests. Claude, Codex and Copilot may run Python themselves, so they make good testers. Gemini and models from OpenRouter or Ollama cannot run programs themselves. If one of them is the tester, it asks you in the chat, and the run runs the command for it once you allow it (see [When an agent asks to run a command](#when-an-agent-asks-to-run-a-command)).
 
 ### Step 6: Add the knowledge base
 
@@ -233,6 +233,7 @@ Each run also keeps a record in its own folder, under `~/.legion/runs` (on Windo
 | *there is no file or folder RULES.md* | Keep `RULES.md` in the same folder as the graph file, or remove it with **×** and add it again with **Add files…**. |
 | The badge says *paused* | The run reached its turn limit or was stopped. Send a message, or click **Resume**. |
 | An agent says a command was refused | Unattended agents may run only some commands. See [What each agent may do unattended](#what-each-agent-may-do-unattended). |
+| The badge says *waiting for your OK* | An agent asked to run a command. Read it in the chat, then click **Run it**, **Always run it in this run** or **Don't run it**. |
 
 ## Graphs: you decide where each result goes
 
@@ -412,6 +413,8 @@ legion graph shared [--user NAME]         your shared graphs, or someone's publi
 | `legion graph templates` / `graph new NAME -o FILE` | The built-in graphs, and a copy of one to edit. |
 | `legion graph check FILE` / `graph show FILE` | What would stop a graph from running / the graph as text. |
 | `legion choose N [--run RUN]` | Keep parallel result N when a graph run waits for your choice. |
+| `legion allow [--always] [--id N] [--run RUN]` | Run the commands an agent asked for, in its folder, and give it the output. `--always` runs the same commands again without asking for the rest of the run. |
+| `legion deny [--id N] [--run RUN]` | Do not run them. The agent is told to go on without them. |
 | `legion graph share FILE [--public]` / `graph open LINK` / `graph shared [--user NAME]` | Share a graph as a gist (asks first) / save a shared graph and see what it runs / list shared graphs. |
 | `legion tools` / `tools clean RUN` | Runs that still hold downloaded GitHub tools / delete a run's tools (asks first; `--finished` for every finished run). |
 
@@ -464,13 +467,14 @@ You can also add a line to `chat.jsonl` by hand. Missing fields get defaults (`f
 ### The watcher pauses for you when
 
 - a message is addressed to `human` (reply with `legion say`);
+- an agent asked to run commands it cannot run itself (answer with `legion allow` or `legion deny`, or in the chat panel);
 - `max_turns` agent turns have run (any message from you grants another `max_turns`);
 - no file in the shared folder changed for `stall_turns` turns in a row (set it to 0 for discussion-only goals);
 - an agent's CLI failed or timed out, or its reply was malformed twice. The reason is written into the chat.
 
 ### Chat-API seats have no tools
 
-OpenRouter, Ollama and other chat APIs answer a message and nothing more: the model cannot open files or run commands. So the watcher pastes the shared folder's text files into its prompt (binary files are listed, not shown) and tells the model so. A seat with `"can_write": true` (the default for a builder) may send whole files back, and the watcher writes them. Only plain relative paths inside the shared folder are allowed: no `..`, no absolute paths, nothing in `.git` or `node_modules`, at most 500 KB a file. It cannot run tests, so pair it with a seat that can, or rely on the check command.
+OpenRouter, Ollama and other chat APIs answer a message and nothing more: the model cannot open files or run commands. So the watcher pastes the shared folder's text files into its prompt (binary files are listed, not shown) and tells the model so. A seat with `"can_write": true` (the default for a builder) may send whole files back, and the watcher writes them. Only plain relative paths inside the shared folder are allowed: no `..`, no absolute paths, nothing in `.git` or `node_modules`, at most 500 KB a file. It cannot run tests itself, but it can ask you to have them run (see [When an agent asks to run a command](#when-an-agent-asks-to-run-a-command)), and you can pair it with a seat that can run them, or rely on the check command.
 
 ## The config file
 
@@ -515,11 +519,21 @@ Nobody approves their actions, so each seat is limited. Each agent's prompt says
 
 - **Claude**: edits files (`--permission-mode acceptEdits`) and runs only the shell commands in `allowed_tools` (by default `python`, `py`, `pytest` and `node`). Anything else is refused, and the watcher prints a note for each refused call. Its PowerShell tool is turned off so every command goes through that allowlist. Allowing `python` lets it run any Python code.
 - **Codex**: `--sandbox workspace-write`, so it writes only inside the shared folder, with no approvals. Runs are `--ephemeral`, so they do not fill your Codex history.
-- **Gemini (agy)**: `--mode accept-edits` edits files in the shared folder; shell commands are refused, since nobody can approve them. agy then ends the agent's turn with no reply, so the agent is told this in its prompt, and if it tries anyway it gets one retry that names the refused command. Allow specific commands through the seat's `settings`, as command prefixes: `"settings": {"permissions": {"allow": ["command(python)"]}}`. Avoid `command(*)`.
+- **Gemini (agy)**: `--mode accept-edits` edits files in the shared folder; shell commands are refused, since nobody can approve them. agy then ends the agent's turn with no reply, so the agent is told this in its prompt, and if it tries anyway it gets one retry that names the refused command. agy ignores allow rules given for one session (`--settings`) when it runs headless, so Gemini runs commands only by asking you (below).
 - **Copilot**: edits files (`--allow-tool write`) and runs only the shell commands its `allow_tools` allow (by default `python`, `py`, `pytest` and `node`), plus commands Copilot knows only read. Anything else is refused, Copilot carries on without it, and the watcher prints a note for each refused call. Its built-in GitHub tools are turned off (`--disable-builtin-mcps`), since they would act as your own GitHub account. Short prompts go on the command line; a prompt too long for one goes into a temporary file that Copilot reads, deleted after the turn.
 - **Chat-API seats**: no tools at all. They see the folder only as pasted text and change it only through the watcher's path checks.
 
 Every call counts against that account's limits. Keep `max_turns` low until you trust a setup.
+
+### When an agent asks to run a command
+
+An agent that cannot run a command itself can ask you: Gemini, a chat-API model, or Claude or Copilot for a program outside their list. Codex never asks, since it runs commands in its sandbox. The agent adds `"ask_to_run": ["python -m unittest -q"]` to its reply, and the run pauses:
+
+- The chat panel shows the exact command lines with three buttons: **Run it**, **Always run it in this run** and **Don't run it**. The badge says *waiting for your OK*. In a terminal, use `legion allow` or `legion deny`.
+- **Nothing runs until you answer.** If you allow it, the watcher runs those exact lines in the agent's folder, or in its branch's copy. It runs them one at a time, without a shell, with the check timeout and without your API keys in the environment. The output goes into the chat and to the agent, which then takes its next turn. Running them is not an agent turn.
+- **Always run it in this run** remembers those exact lines for that agent, so the next time it asks for one of them it runs without asking. Nothing is remembered after the run.
+- **Don't run it** tells the agent to finish without it and to say what should be run.
+- Only what the agent asked for can run. Each entry must be one simple command that starts with a program's name: lines with `&&`, `;`, `|`, redirection or `$(...)` are refused, and the agent is told so. At most three lines at a time.
 
 ## Development
 

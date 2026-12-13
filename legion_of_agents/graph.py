@@ -512,8 +512,10 @@ def routes(graph, node_id, sender=None):
     return "\n".join(lines), list(options)
 
 
-def node_schema(labels, with_files):
+def node_schema(labels, with_files, with_ask=False):
     props = {"status": {"type": "string", "enum": ["continue", "stuck"]}, "content": {"type": "string"}}
+    if with_ask:
+        props["ask_to_run"] = core.ASK_SCHEMA
     required = ["status", "content"]
     if labels:
         props = {"outcome": {"type": "string", "enum": labels}, **props}
@@ -661,7 +663,10 @@ class GraphRun:
             if to not in self.nodes or self.nodes[to]["type"] not in ("agent",):
                 self.note(HUMAN, "stuck", f"Message #{m['id']} is for {to!r}, which is not an agent in this graph.")
                 continue
-            stuck = next((w for w in self.state["waiting"] if w["kind"] == "stuck" and w["node"] == to), None)
+            perm = m.get("permission") if isinstance(m.get("permission"), dict) else {}
+            waits = [w for w in self.state["waiting"] if w["kind"] == "stuck" and w["node"] == to]
+            # An answer to a question about commands goes to that question; anything else, to the oldest wait.
+            stuck = next((w for w in waits if perm and w.get("msg") == perm.get("ask")), waits[0] if waits else None)
             if stuck:
                 self.state["waiting"].remove(stuck)
                 path = stuck["path"]
@@ -670,7 +675,13 @@ class GraphRun:
             self.state["finished"] = False
             # Its answer still goes back to whoever gave it the work (an agent with no arrow out reports back).
             giver = (stuck or {}).get("sender") or self.state.setdefault("last_sender", {}).get(to) or HUMAN
-            self.state["queue"].append(self.activation(to, [m["id"]], path, giver))
+            act = self.activation(to, [m["id"]], path, giver)
+            if stuck and stuck.get("ask") and perm.get("run") and perm.get("ask") == stuck.get("msg"):
+                act["run"] = stuck["ask"]  # only what the agent asked for, whatever the answer says
+                if perm.get("always"):
+                    approved = self.state.setdefault("approved", {}).setdefault(to, [])
+                    approved += [line for line in stuck["ask"] if line not in approved]
+            self.state["queue"].append(act)
 
     def grant_turns(self):
         if self.state["paused"]:
@@ -817,7 +828,11 @@ class GraphRun:
             if ws in busy:
                 continue  # one node at a time per folder
             node = self.nodes[act["node"]]
-            if node["type"] == "agent":
+            if act.get("run"):  # commands the human allowed, run before the agent's next turn
+                say_line(f"running for {act['node']}: {'; '.join(act['run'])}")
+                futures[pool.submit(core.run_all_asked, act["run"], self.workspace(act["path"]),
+                                    self.settings["check_timeout_seconds"])] = act
+            elif node["type"] == "agent":
                 if self.state["budget"] is None:
                     self.state["budget"] = self.settings["max_turns"]
                 if self.state["turns"] >= self.state["budget"]:
@@ -882,9 +897,11 @@ class GraphRun:
             folder_note=note, tools=tools.prompt_section(self.run_dir, mine_tools, can_run), history_title=title, history=render(mine, self.settings["history_full_messages"]),
             routes=route_text, shape=shape,
             outcome_rule='\n- "outcome": which way your message goes (see WHERE YOUR RESULT GOES).' if labels else "")
+        asks = core.can_ask(seat)
         if kind in providers.NO_TOOL_KINDS:
             prompt += core.NO_TOOLS.format(write_rule=core.WRITE_RULE if writes else core.READ_ONLY_RULE,
                                            snapshot=core.snapshot(workspace, seat.get("snapshot_chars", 60000)))
+            prompt += providers.ASK_NOTE
         else:
             prompt += providers.limits_note(seat)
         turn_dir = self.run_dir / "turns"
@@ -894,7 +911,7 @@ class GraphRun:
                   + ("-retry" if attempt == 2 else "")
             if attempt == 2:
                 prompt += (core.REFUSED_RETRY if refused else core.MALFORMED_RETRY).format(error=error)
-            ctx = {"workspace": workspace, "turn_dir": turn_dir, "tag": tag, "schema": node_schema(labels, writes),
+            ctx = {"workspace": workspace, "turn_dir": turn_dir, "tag": tag, "schema": node_schema(labels, writes, asks),
                    "timeout": self.settings["turn_timeout_seconds"],
                    "extra_dirs": [str(tools.tools_dir(self.run_dir))] if mine_tools and can_run else []}
             try:
@@ -913,6 +930,10 @@ class GraphRun:
                     written, refused = core.apply_files(parsed["files"], workspace)
                     reply["content"] += f"\n\n[orchestrator: wrote {', '.join(written) or 'no files'}" + \
                                         (f"; refused unsafe paths {refused}]" if refused else "]")
+                if asks:
+                    lines, bad = core.asked_commands(parsed)
+                    reply.update({"ask": lines} if lines else {})
+                    reply["content"] += core.ask_note(bad)
                 return reply, total
         raise TurnError(f"{error} (twice)" if refused else f"its reply was malformed twice: {error}")
 
@@ -923,6 +944,13 @@ class GraphRun:
         self.state["last_path"][act["node"]] = act["path"]
         if act.get("sender") in self.nodes and self.nodes[act["sender"]]["type"] == "agent":
             self.state.setdefault("last_sender", {})[act["node"]] = act["sender"]
+        if act.get("run"):
+            results = future.result()
+            rec = self.chat.append(SYSTEM, act["node"], "continue", core.ran_text(results, self.workspace(act["path"])),
+                                   ran=[c for _, c, _ in results], branch=branch)
+            say_line(f"#{rec['id']} orchestrator -> {act['node']}: ran it (exit {', '.join(str(c) for _, c, _ in results)})")
+            self.state["queue"].append(self.activation(act["node"], act["inputs"] + [rec["id"]], act["path"], act.get("sender")))
+            return
         if node["type"] == "check":
             ok, output = future.result()
             outcome = "pass" if ok else "fail"
@@ -941,6 +969,21 @@ class GraphRun:
                                           "sender": act.get("sender")})
             self.note(HUMAN, "stuck", f"{act['node']} failed: {e}\nSend it a message to try again.", branch=branch,
                       node=act["node"])
+            return
+        if reply.get("ask"):  # it needs commands run first: run if you allowed them for this run, or ask you
+            approved = self.state.setdefault("approved", {}).get(act["node"], [])
+            if all(line in approved for line in reply["ask"]):
+                rec = self.chat.append(act["node"], SYSTEM, "continue", reply["content"], ask=reply["ask"], branch=branch)
+                say_line(f"#{rec['id']} {act['node']} asks to run {'; '.join(reply['ask'])}; you allowed that for this run")
+                run = self.activation(act["node"], [rec["id"]], act["path"], act.get("sender"))
+                run["run"] = reply["ask"]
+                self.state["queue"].append(run)
+                return
+            rec = self.chat.append(act["node"], HUMAN, "stuck", reply["content"], ask=reply["ask"], branch=branch)
+            self.state["waiting"].append({"kind": "stuck", "node": act["node"], "path": act["path"],
+                                          "sender": act.get("sender"), "ask": reply["ask"], "msg": rec["id"]})
+            say_line(f"#{rec['id']} {act['node']} asks you to run: {'; '.join(reply['ask'])}  "
+                     "(answer in the chat, or: legion allow / legion deny)")
             return
         if reply["status"] == "stuck":
             self.state["waiting"].append({"kind": "stuck", "node": act["node"], "path": act["path"],

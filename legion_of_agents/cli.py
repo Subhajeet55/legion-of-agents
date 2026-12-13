@@ -596,6 +596,32 @@ def cmd_choose(args):
           + ("" if args.quiet else "; start it with `legion watch` if it is not running."))
 
 
+def cmd_answer_ask(args, allow):
+    """Answer an agent that asked to have commands run: they are run in its folder by the watcher, or not at all."""
+    run_dir = core.find_run(args.run)
+    asks = core.pending_asks(run_dir)
+    if args.id is not None:
+        asks = [m for m in asks if m["id"] == args.id]
+    if not asks:
+        which = f"message #{args.id}" if args.id is not None else "anything"
+        raise SystemExit(f"{run_dir.name} is not waiting for you to allow {which}")
+    ask = asks[0]
+    lines = ask["ask"]
+    if allow:
+        text = "Yes, run it." + (" You may run it again without asking for the rest of this run." if args.always else "")
+    else:
+        text = ("No, do not run it. Finish your task without it, and say in your reply what should be run and by "
+                "whom.")
+    rec = core.Chat(run_dir).append(HUMAN, ask["from"], "continue", text,
+                                    permission={"ask": ask["id"], "run": allow, "always": bool(allow and args.always)})
+    what = "; ".join(lines)
+    if args.quiet:
+        return
+    print(f"#{rec['id']} " + (f"allowed: {what}. The watcher runs it in {ask['from']}'s folder and gives "
+                              f"{ask['from']} the output" if allow else f"not allowed: {what}. {ask['from']} is told"))
+    print("Start the watcher with `legion watch` if it is not running.")
+
+
 def cmd_new(args, watch_after):
     if getattr(args, "graph", None):
         return cmd_new_graph(args, watch_after)
@@ -935,6 +961,15 @@ def main(argv=None):
     p.add_argument("number", type=int, help="the result's number, as the run lists them")
     p.add_argument("--run", help="run id or folder (default: newest)")
     p.add_argument("--quiet", action="store_true", help=argparse.SUPPRESS)
+    for name, text in (("allow", "run the commands an agent asked for, in its folder, and give it the output"),
+                       ("deny", "do not run the commands an agent asked for; it is told to go on without them")):
+        p = sub.add_parser(name, help=text)
+        p.add_argument("--run", help="run id or folder (default: newest)")
+        p.add_argument("--id", type=int, help="the asking message's number, if several agents are asking")
+        if name == "allow":
+            p.add_argument("--always", action="store_true",
+                           help="run them again without asking whenever this agent asks for them in this run")
+        p.add_argument("--quiet", action="store_true", help=argparse.SUPPRESS)
     p = with_json(sub.add_parser("tools", help="the GitHub tools runs downloaded, and deleting them"))
     tsub = p.add_subparsers(dest="tools_command", metavar="tools_command")
     q = with_json(tsub.add_parser("clean", help="delete a run's downloaded tools (asks first)"))
@@ -998,6 +1033,8 @@ def main(argv=None):
         cmd_graph(args)
     elif args.command == "choose":
         cmd_choose(args)
+    elif args.command in ("allow", "deny"):
+        cmd_answer_ask(args, args.command == "allow")
     elif args.command == "tools":
         cmd_tools(args)
     elif args.command == "auth":
