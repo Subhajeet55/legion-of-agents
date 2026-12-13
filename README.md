@@ -1,0 +1,360 @@
+# Legion of Agents
+
+Let Claude, Codex, Gemini and open models work on one goal together, with no human relaying messages between them.
+
+You pick how many models take part and which LLM sits in each seat. One plans, one builds, one reviews, or any mix you like. Or draw the flow as a graph: which model's result goes to which, with branches that run in parallel in their own copies of the folder, so you keep the best one. They talk through a shared chat file, and a watcher program passes each message to the model it is addressed to. Claude, Codex and Gemini run through their own command-line tools, signed in with the subscriptions you already have, so there are no per-token API bills. Open models come in through OpenRouter's free tier, Ollama, or any OpenAI-compatible API.
+
+A real run, with a team made in `legion setup` (the summaries are cut to one line; `legion show` prints the whole chat):
+
+```
+$ legion start "Create wordcount.py with a function count_words(text) ... Add unit tests in test_wordcount.py." --check "python -m unittest -q"
+Team for this run
+  1. gemini         gemini             gemini-4-hydrogen-low                  Planner  (goes first)
+  2. claude         claude             sonnet                                 Builder
+  3. critic         codex              gpt-6-luna                             Reviewer
+  max 12 turns, 1800s per turn, check: python -m unittest -q
+
+[20:24:35] gemini is working on #1 …
+[20:24:54] #2 gemini -> claude [continue] 19s  Plan: 1. Create `wordcount.py` with `count_words(text)` returning a dict mapping each lowercase word to its c…
+[20:24:54] claude is working on #2 …
+[20:25:19] note: claude was refused 1 tool call(s): cat > wordcount.py <<'EOF'
+[20:25:19] #3 claude -> critic [continue] 25s  I created wordcount.py and test_wordcount.py in the shared folder. I ran `python -m unittest -q` there, and i…
+[20:25:19] critic is working on #3 …
+[20:25:41] #4 critic -> gemini [done] 22s  Reviewed `wordcount.py` and `test_wordcount.py` and ran `python -m unittest -q`; all 10 tests pass. `count_wo…
+[20:25:41] running check: python -m unittest -q
+[20:25:41] run finished. `legion show` prints the whole chat.
+```
+
+(The refused call is the safety limit at work: Claude may run only allowed commands unattended, so it wrote the file with its edit tool instead.)
+
+## Install
+
+Python 3.10 or newer. No other Python packages are needed.
+
+Clone this repository, then in its folder:
+
+```
+pip install .
+```
+
+That gives you the `legion` command. (`python -m legion_of_agents` works too.)
+
+## Quick start
+
+```
+legion providers          # which LLMs are installed and signed in, and how to set up the rest
+legion setup              # choose how many models work together and which LLM each one is
+legion start "your goal" --check "python -m pytest -q"
+```
+
+`setup` asks how many seats you want (2 to 8), then for each seat: the provider, the model (it lists them), the role and a name. It saves the team to `~/.legion/config.json`, and every `start` uses it.
+
+The check command is how a run ends: when an agent says the goal is met, the watcher runs the check in the shared folder. If it passes, the run is finished. If it fails, the output goes back to that agent and the work goes on.
+
+By default each run gets a new empty folder. To have the agents work on a project you already have, add `--here` (the current folder) or `--workspace PATH`. They change files there without asking, so commit your work first.
+
+## In VS Code
+
+The extension in [`vscode/`](vscode) puts the same thing in the editor:
+
+- A **Runs** view in the activity bar lists your runs, with what each one is doing.
+- **Legion: Start a Run** asks for the goal, the models (your saved team, or pick them seat by seat), the folder (the open project, or a new empty one) and a check command.
+- A **chat panel** shows the conversation live, colored by seat. Type a message to the team, resume a paused run, or stop it.
+- **Legion: Set Up Team** picks the number of seats and the provider, model, role and name for each, from lists of the models you actually have. It saves the team for all projects, or as `legion.json` for the open project only.
+- The watcher runs in a VS Code terminal, so you can see every step.
+- **Legion: New Graph** opens a graph editor: add agents, checks and choose nodes, drag arrows between them, and write each agent's task in a side panel. **Run** starts it; when parallel branches finish, the chat panel shows each result with a **Keep this one** button.
+
+The extension runs the `legion` command, so install that first. It is not on the Marketplace yet; to try it:
+
+```
+cd vscode
+npx @vscode/vsce package
+code --install-extension legion-of-agents-0.1.0.vsix
+```
+
+Or open the `vscode` folder in VS Code and press F5 to run it in a development window. If VS Code cannot find `legion` on your PATH, the extension tries `python -m legion_of_agents`; the `legion.command` setting overrides both.
+
+## Graphs: you decide where each result goes
+
+A team passes messages in a circle, and each agent picks who goes next. A graph lets you draw the flow instead: which agent gets the goal, where each one's result goes, where the tests run, and where you step in. Each agent in a graph has one job, written as its task, so its prompt stays small.
+
+```
+legion graph templates                                  # the built-in graphs
+legion graph new best-of-two -o best.legion.json     # a copy you can edit
+legion start "Add a slugify helper with tests" --graph best.legion.json --here
+```
+
+In VS Code you draw it: **Legion: New Graph** opens a `.legion.json` file in a canvas where you add nodes, drag arrows between them, and write each agent's task in a side panel.
+
+A graph has five kinds of node:
+
+| Node | What it does |
+|---|---|
+| **human** | You. The goal starts here; its arrows say which agents start. |
+| **agent** | A model with one task: provider, model, task, what it sees (`inputs`: only what is sent to it and its own replies; `full`: the whole run on its line of work), and optional tools from GitHub. |
+| **check** | Runs a command in the folder, such as your tests. Exit code 0 follows its `pass` arrows, anything else its `fail` arrows. With no `fail` arrow, the work goes back to whoever sent it. |
+| **choose** | Waits for parallel branches, and you keep the best result. |
+| **output** | The end of the run. |
+
+Arrows decide where work goes:
+
+- **An arrow without a label always fires.** When a node has two or more of them, the targets work **in parallel**, each in **its own copy of the folder**, so they cannot overwrite each other's files. When the branches reach a choose or output node, the run waits, shows you each branch's result, and you keep one (`legion choose N`, or the buttons in the VS Code chat panel). The kept branch's files are written into the real folder, and the others stay in the run's `branches/` folder for you to compare.
+- **Arrows with labels are a choice.** The agent picks one label in its reply, and only the arrows with that label fire. A reviewer with `approved` and `changes needed` arrows makes a review loop.
+
+A small graph file:
+
+```json
+{
+  "name": "Review loop",
+  "nodes": [
+    {"id": "human", "type": "human"},
+    {"id": "builder", "type": "agent", "provider": "claude", "task": "Builder: write the code and run its tests."},
+    {"id": "reviewer", "type": "agent", "provider": "codex", "task": "Reviewer: approve only what you checked."},
+    {"id": "end", "type": "output"}
+  ],
+  "edges": [
+    {"from": "human", "to": "builder"},
+    {"from": "builder", "to": "reviewer"},
+    {"from": "reviewer", "to": "builder", "label": "changes needed"},
+    {"from": "reviewer", "to": "end", "label": "approved"}
+  ]
+}
+```
+
+### Tools from GitHub
+
+Any agent node can list GitHub repositories as tools, for example a command-line program, a library, or one skill folder from a collection:
+
+```json
+{"id": "builder", "type": "agent", "provider": "claude", "task": "Builder: turn the PDFs into Markdown.",
+ "tools": ["https://github.com/owner/pdf-tool", "https://github.com/owner/skills/tree/main/skills/pdf"]}
+```
+
+- **When the run starts**, each tool is downloaded into the run's own `tools/` folder. It is pinned to the commit it got and has no git history. A link that cannot be downloaded stops the run before any model is called.
+- **The agent is told** where each tool is and what its README (or `SKILL.md`) says. It gets read access to the tools folder, through `--add-dir` for Claude, Codex and Antigravity. Chat-API agents (Ollama, OpenRouter) cannot run programs, so they get the README as reference.
+- **Legion of Agents installs and runs nothing itself.** The agent decides how to use a tool, within the same limits it has without tools. For example, an unattended Claude seat may run only `python`, `py`, `pytest` and `node` unless you change its `allowed_tools`.
+- **When the run finishes, you are asked** whether to delete the downloaded tools: in the terminal as a yes/no question, and in VS Code as Delete/Keep. Nothing is deleted without a yes. If you reopen the run later, the tools are downloaded again. `legion tools` lists the runs that still hold tools, and `legion tools clean RUN` (or `--finished`) deletes them, after asking.
+
+Only public repositories work, and git must be installed. A link with a branch name that contains `/` is not supported. Add only repositories you trust: the agent reads their instructions and may run their code.
+
+`legion graph check FILE` lists what would stop a graph from running. The graph's `settings` take `max_turns` (agent turns before the run pauses for you), `max_parallel` (models working at once) and `share_dependency_folders`. By default, branch copies link to `node_modules` and `.venv` instead of copying them. On drives without links (FAT and exFAT), those folders are copied instead.
+
+## Choosing seats on the command line
+
+Skip the saved team for one run with `--seat`, once per seat, in turn order:
+
+```
+--seat [NAME=]PROVIDER[:MODEL][@ROLE]
+```
+
+```
+legion start "Port utils.js to TypeScript" --seat claude:opus@builder --seat codex@reviewer
+legion start "Design a rate limiter" --seat gemini@planner --seat claude@builder --seat codex@reviewer --seat critic=openrouter:nvidia/nemotron-3.5-super-vl:free@reviewer
+legion start "Two Codex models argue it out" --seat codex:gpt-6.2-sol@builder --seat codex:gpt-6-luna@reviewer
+```
+
+Leave out the model to use that CLI's own default. Leave out the role and you get builder and reviewer for two seats, or planner, builder, then reviewers for three or more. A seat's name is the provider's name unless you give one (`critic=...`); two seats with the same provider become `codex` and `codex-2`.
+
+`legion models <provider>` lists the models you can use.
+
+## Providers
+
+| Provider | What it runs | What you need | Free account? |
+|---|---|---|---|
+| `claude` | `claude -p` (Claude Code) | [Claude Code](https://github.com/anthropics/claude-code) (`npm install -g @anthropic-ai/claude-code`), signed in: `claude auth login` | No. Claude Code needs a paid Claude plan (Pro or higher) or API billing. |
+| `codex` | `codex exec` (Codex CLI) | The Codex CLI (`npm install -g @openai/codex`) or the Codex desktop app, signed in with ChatGPT: `codex login` | Unclear. ChatGPT Free has a small Codex allowance, but reports differ on whether it covers the CLI. Paid plans (Plus and up) work. |
+| `gemini` | `agy -p` (Antigravity CLI) | The [Antigravity CLI](https://antigravity.google); run `agy` once to sign in with Google. `agy usage` shows your quota. | Yes, with a weekly quota. |
+| `openrouter` | OpenRouter's chat API | An [OpenRouter](https://openrouter.ai) key: `legion auth set openrouter` (below) | Yes: models ending in `:free`, within daily limits. |
+| `ollama` | Your Ollama server | [Ollama](https://ollama.com) running | Downloaded models: yes, on your own hardware. `:cloud` models need an Ollama plan. |
+| `openai-compatible` | Any OpenAI-style chat API | Set `base_url` and `model` on the seat, save its key with `legion auth set NAME`, and give the seat `"key": "NAME"`. Works with Groq, Together, LM Studio and others. | Depends on the service. |
+
+**An all-free team** is possible: Gemini through agy, plus OpenRouter's free models (and Codex, if your free ChatGPT account has Codex access). For example: `--seat gemini@builder --seat openrouter:nvidia/nemotron-3.5-super-vl:free@reviewer`. Free tiers have small quotas, and each agent turn uses one request, so keep `max_turns` low.
+
+Gemini goes through the Antigravity CLI because Google retired Gemini CLI's personal "Sign in with Google" in June 2026.
+
+## Signing in and API keys
+
+Claude, Codex and Gemini each sign in **with your subscription** (the default: their own CLI's sign-in, as above) or **with an API key**, paid per use. Choose per seat: `--seat claude+key:sonnet@builder`, `"auth": "api-key"` in the config or on a graph agent, or the question `legion setup` asks. OpenRouter and other chat APIs always use a key.
+
+```
+legion auth                     what is signed in, and which keys are saved
+legion auth set openrouter      save a key (typed hidden; or pipe it in with --stdin)
+legion auth remove openrouter   delete a saved key (asks first)
+```
+
+The names are `anthropic`, `openai`, `gemini`, `openrouter`, or one of your own for an OpenAI-compatible server (`legion auth set groq`, then `"key": "groq"` on the seat).
+
+- **Keys are kept in the system's password store**: Windows Credential Manager, or on macOS and Linux the Keychain or Secret Service when the `keyring` package is installed. Without it, they go in `~/.legion/keys.json`, readable only by you.
+- **An environment variable comes first**, for CI and for keys you already set: `ANTHROPIC_API_KEY`, `CODEX_API_KEY` or `OPENAI_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, or a seat's own `api_key_env`.
+- **A key reaches only the program that signs in with it**, through that program's environment, never its command line. It is never written to a config, graph, run or log file. A config or graph that contains something that looks like a key is refused.
+- **Subscription seats never see API keys.** The agent CLIs get none of the key variables above, even when they are set in your environment. Claude Code, for one, would otherwise quietly switch to billing your API key. The single exception is the key an API-key seat signs in with.
+- **Which variable each CLI reads**: Claude Code `ANTHROPIC_API_KEY`; Codex `CODEX_API_KEY`; Antigravity `GEMINI_API_KEY`, in its Gemini API mode (`modelProvider: "gemini"`, set for that call only).
+
+OpenRouter's free models allow 20 requests a minute, and 50 a day until the account has bought 10 credits (then 1,000 a day). Each agent turn is one request. `legion providers` shows how many free requests you have left today.
+
+## Sharing graphs
+
+A graph can be shared as a GitHub gist in your own GitHub account. There is no Legion of Agents server, and nothing else is uploaded.
+
+```
+legion auth login github                  sign in (once)
+legion graph share my.legion.json      share it; only people with the link can open it
+legion graph share my.legion.json --public   also list it on your GitHub profile
+legion graph open LINK                    save someone's graph here, and see what it would run
+legion graph shared [--user NAME]         your shared graphs, or someone's public ones
+```
+
+- **Signing in**: Legion of Agents uses the GitHub CLI's sign-in when `gh` is installed and signed in. Otherwise `auth login github` asks for a token that may only create gists, and keeps it like an API key. In VS Code, the editor's own GitHub sign-in is used.
+- **Sharing asks first** (or takes `--yes`), and refuses a graph with problems or anything that looks like a key. Sharing the same file again updates its gist. GitHub cannot turn a secret gist public, so `--public` on a graph shared secretly makes a new link.
+- **Opening someone's graph runs nothing.** It saves the file and lists the commands its checks run, the tools its agents download, and the agents that use API keys. Settings that could run other programs or send your keys elsewhere (`exe`, `extra_args`, permissions, `base_url`, `host`, `headers`, `key` and the like) are removed, unless you open it with `--keep-settings`. Read the agents' tasks before you run it: they are prompts written by someone else.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `legion setup` | Interactive: number of seats, provider, model, role and name for each, turn limit. With `--seat` flags it saves those seats without asking. |
+| `legion providers` | Status of every provider, and how to set up the ones that are not ready. |
+| `legion auth` / `auth set NAME` / `auth remove NAME` | Sign-ins and saved API keys / save a key (typed hidden, or `--stdin`) / delete one (asks first). `auth keys` lists only the keys. |
+| `legion auth login github` / `auth logout github` | Sign in to GitHub for sharing graphs / forget that sign-in. |
+| `legion models <provider>` | The models one provider offers (`--all` adds OpenRouter's paid models). |
+| `legion team` | The saved team. |
+| `legion start "goal"` | Create a run and watch it. Options: `--seat` (repeat), `--check`, `--here` or `--workspace PATH` (work in an existing folder), `--to SEAT` (who goes first), `--max-turns`, `--name`. |
+| `legion new "goal"` | Create a run without watching it. |
+| `legion watch [run]` | Run or resume the watcher (default: the newest run). |
+| `legion say "text" [--to SEAT]` | Add your own message to a run. |
+| `legion show [run] [--full]` | Print a run's chat. |
+| `legion runs` | List recent runs. |
+| `legion start "goal" --graph FILE` | Run a graph instead of a team (a `.legion.json` file, or a template name). |
+| `legion graph templates` / `graph new NAME -o FILE` | The built-in graphs, and a copy of one to edit. |
+| `legion graph check FILE` / `graph show FILE` | What would stop a graph from running / the graph as text. |
+| `legion choose N [--run RUN]` | Keep parallel result N when a graph run waits for your choice. |
+| `legion graph share FILE [--public]` / `graph open LINK` / `graph shared [--user NAME]` | Share a graph as a gist (asks first) / save a shared graph and see what it runs / list shared graphs. |
+| `legion tools` / `tools clean RUN` | Runs that still hold downloaded GitHub tools / delete a run's tools (asks first; `--finished` for every finished run). |
+
+`Ctrl+C` stops the watcher, and `legion watch` resumes where it stopped. Only one watcher can run per run. A message from you to a finished run reopens it.
+
+`setup`, `providers`, `models`, `team`, `runs`, `new`, `graph templates` and `graph check` take `--json` for scripts (the VS Code extension uses it).
+
+## How it works
+
+```
+chat.jsonl ──(new line)──► watcher
+                             │ newest message is for an agent and not yet handled
+                             ▼
+                  run that agent with its role, the goal and the chat so far
+                             │ reply
+                             ▼
+                  pull out the JSON → check it → retry once if it is broken
+                             │
+                             ▼
+                  append {id, from, to, status, content, ts} ──► watcher sees the new line
+```
+
+Each run is a folder in `~/.legion/runs/`:
+
+```
+<date>-<name>/
+  chat.jsonl    the conversation, one message per line
+  workspace/    the shared folder every agent works in (not made when the run uses an existing folder)
+  turns/        the exact prompt and raw output of every agent call (read these when something goes wrong)
+  run.json      the goal, the team and the settings for this run
+  state.json    which message the watcher handled last, and the turn count
+```
+
+A message:
+
+```json
+{"id": 7, "from": "claude", "to": "codex", "status": "continue", "content": "Parser done; test_parser.py passes. Please review.", "ts": "2026-12-12T10:31:04+05:30"}
+```
+
+An agent writes only `to`, `status` and `content`; the watcher adds `id`, `from` and `ts`. Every provider is held to this shape by its own structured-output option, and the watcher checks it again. A reply that still does not fit gets one retry, and then the run pauses for you.
+
+`status` is one of:
+
+- `continue`: the watcher runs whoever `to` names.
+- `done`: the watcher runs the check command. If it passes, the run ends. If it fails, the output goes back to that agent. With no check command, `done` ends the run, marked as not verified.
+- `stuck`: the run pauses for you.
+
+You can also add a line to `chat.jsonl` by hand. Missing fields get defaults (`from` human, `to` the first seat). A message you add while an agent is working is seen by the next agent, not the one already working.
+
+### The watcher pauses for you when
+
+- a message is addressed to `human` (reply with `legion say`);
+- `max_turns` agent turns have run (any message from you grants another `max_turns`);
+- no file in the shared folder changed for `stall_turns` turns in a row (set it to 0 for discussion-only goals);
+- an agent's CLI failed or timed out, or its reply was malformed twice. The reason is written into the chat.
+
+### Chat-API seats have no tools
+
+OpenRouter, Ollama and other chat APIs answer a message and nothing more: the model cannot open files or run commands. So the watcher pastes the shared folder's text files into its prompt (binary files are listed, not shown) and tells the model so. A seat with `"can_write": true` (the default for a builder) may send whole files back, and the watcher writes them. Only plain relative paths inside the shared folder are allowed: no `..`, no absolute paths, nothing in `.git` or `node_modules`, at most 500 KB a file. It cannot run tests, so pair it with a seat that can, or rely on the check command.
+
+## The config file
+
+`legion setup` writes `~/.legion/config.json`. A `legion.json` in the current folder takes its place, which is handy for a team per project; `--config PATH` and the `LEGION_CONFIG` variable work too. `LEGION_HOME` moves the whole `~/.legion` folder.
+
+```json
+{
+  "seats": [
+    {"name": "gemini", "provider": "gemini", "role": "planner"},
+    {"name": "claude", "provider": "claude", "model": "sonnet", "role": "builder"},
+    {"name": "codex", "provider": "codex", "role": "reviewer", "effort": "medium"}
+  ],
+  "max_turns": 20,
+  "stall_turns": 6,
+  "turn_timeout_seconds": 1800,
+  "check_command": null
+}
+```
+
+The first seat goes first. A role is `planner`, `builder`, `reviewer`, a path to your own `.md` file, or a sentence ("Security auditor: looks for injection bugs and unsafe input handling"). Its first line is how the other agents see that seat. Each run keeps a copy of its team, so changing the config does not affect runs already started.
+
+Optional settings per seat (each provider has working defaults):
+
+| Key | Provider | Meaning |
+|---|---|---|
+| `model` | all | Model id; leave it out for the CLI's default. |
+| `auth`, `key` | `auth`: claude, codex, gemini; `key`: all | `subscription` (default) or `api-key`; the name of the saved key to use (default: the provider's). |
+| `exe`, `extra_args` | CLIs | Commands or paths to try (first found wins); extra arguments for that CLI. |
+| `allowed_tools`, `disallowed_tools`, `permission_mode` | claude | Tool permission rules, such as `Bash(python:*)`. |
+| `sandbox`, `effort` | codex | `--sandbox` mode (default `workspace-write`); reasoning effort (default `high`). |
+| `mode`, `effort`, `settings` | gemini | `--mode` (default `accept-edits`), `--effort`, and an agy settings object for that call only. |
+| `host`, `options`, `think` | ollama | Server address; model options such as `num_ctx`; thinking on or off. |
+| `base_url`, `api_key_env`, `response_format`, `extra_body`, `headers`, `temperature` | openrouter, openai-compatible | API address; a variable holding the key (used before the saved key); `json_schema`, `json_object` or `none`; extra request fields and headers. |
+| `can_write`, `snapshot_chars` | chat APIs | Whether the model may write files; how much of the folder goes into its prompt. |
+
+`setup` and `--seat` pick the right `response_format` for each OpenRouter model from OpenRouter's model list.
+
+## What each agent may do unattended
+
+Nobody approves their actions, so each seat is limited. Each agent's prompt says which commands it may run, so it does not waste its turn on refused ones:
+
+- **Claude**: edits files (`--permission-mode acceptEdits`) and runs only the shell commands in `allowed_tools` (by default `python`, `py`, `pytest` and `node`). Anything else is refused, and the watcher prints a note for each refused call. Its PowerShell tool is turned off so every command goes through that allowlist. Allowing `python` lets it run any Python code.
+- **Codex**: `--sandbox workspace-write`, so it writes only inside the shared folder, with no approvals. Runs are `--ephemeral`, so they do not fill your Codex history.
+- **Gemini (agy)**: `--mode accept-edits` edits files in the shared folder; shell commands are refused, since nobody can approve them. agy then ends the agent's turn with no reply, so the agent is told this in its prompt, and if it tries anyway it gets one retry that names the refused command. Allow specific commands through the seat's `settings`, as command prefixes: `"settings": {"permissions": {"allow": ["command(python)"]}}`. Avoid `command(*)`.
+- **Chat-API seats**: no tools at all. They see the folder only as pasted text and change it only through the watcher's path checks.
+
+Every call counts against that account's limits. Keep `max_turns` low until you trust a setup.
+
+## Development
+
+```
+python -m unittest discover -s tests      # the CLI
+cd vscode && node --test test/unit        # the extension's helpers
+cd vscode && node test/run-integration.js # the extension inside a real VS Code (opens a window with a throwaway profile)
+```
+
+The tests use fake chat servers and never call a real model.
+
+The CI workflow (`.github/workflows/ci.yml`) runs all three on Linux and Windows and the CLI tests on macOS, and builds both packages. See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
+
+## Status
+
+Tested on Windows 11 with Python 3.10. macOS and Linux should work (the code handles both), but have not been tried yet.
+
+- Live runs, all with the check passing: two Codex seats; Claude building and Codex reviewing (Codex found real Unicode bugs twice, Claude fixed them); Gemini planning, Claude building and Codex reviewing; and the run above, a team made with `legion setup` with a chosen model in every seat (the logs confirm each CLI ran the model it was given).
+- The VS Code extension, tested inside VS Code 1.149: setting up a team, a run in the open folder through to a passing check, reopening it with a message, and stopping a watcher in the middle of a model call.
+- OpenRouter and Ollama seats are tested against fake servers only so far.
+
+## License
+
+Apache License 2.0: see [LICENSE](LICENSE). You may use, change and share Legion of Agents, including in commercial work, as long as you keep the license and copyright notices. The license gives no right to use the name "Legion of Agents" for your own versions.

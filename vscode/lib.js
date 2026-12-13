@@ -1,0 +1,265 @@
+'use strict';
+// Helpers with no VS Code dependency, so they can be tested with plain Node (see test/unit).
+// They read a run's files the same way the Python watcher does (legion/core.py).
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const HUMAN = 'human';
+const RESERVED = new Set(['human', 'system', 'orchestrator']);
+const PREFERRED = {
+  planner: ['gemini', 'claude', 'codex'],
+  builder: ['claude', 'codex', 'gemini'],
+  reviewer: ['codex', 'gemini', 'claude'],
+};
+
+function legionHome(env = process.env) {
+  return env.LEGION_HOME || path.join(os.homedir(), '.legion');
+}
+
+function runsDir(env = process.env) {
+  return path.join(legionHome(env), 'runs');
+}
+
+/** The commands to try for the CLI, best first. A configured command wins. */
+function cliCandidates(setting, platform = process.platform) {
+  if (Array.isArray(setting) && setting.length) return [setting];
+  if (typeof setting === 'string' && setting.trim()) return [[setting.trim()]];
+  const list = [['legion'], ['python', '-m', 'legion_of_agents']];
+  list.push(platform === 'win32' ? ['py', '-m', 'legion_of_agents'] : ['python3', '-m', 'legion_of_agents']);
+  return list;
+}
+
+function readJson(file) {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch (e) {
+    return null;
+  }
+}
+
+/** Messages from chat.jsonl text. Same rules as Chat.read in core.py: the id is the line's position,
+ *  a last line still being written is skipped, a line that is not JSON is kept and marked invalid. */
+function parseChat(text, defaultTo = null) {
+  let lines = String(text || '').split('\n');
+  const last = lines[lines.length - 1];
+  if (last && last.trim()) {
+    try {
+      JSON.parse(last);
+    } catch (e) {
+      lines = lines.slice(0, -1);
+    }
+  }
+  const msgs = [];
+  for (const raw of lines) {
+    if (!raw.trim()) continue;
+    const id = msgs.length + 1;
+    let obj;
+    try {
+      obj = JSON.parse(raw);
+    } catch (e) {
+      msgs.push({ id, from: HUMAN, to: null, status: 'continue', content: raw, ts: '', invalid: true });
+      continue;
+    }
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) obj = { content: String(obj) };
+    const msg = Object.assign({ from: HUMAN, to: defaultTo, status: 'continue', content: '', ts: '' }, obj, { id });
+    if (typeof msg.to === 'string') msg.to = msg.to.trim().toLowerCase();
+    msgs.push(msg);
+  }
+  return msgs;
+}
+
+/** Everything the extension shows about one run. */
+function readRun(runPath) {
+  const meta = readJson(path.join(runPath, 'run.json')) || {};
+  const state = Object.assign({ turns: 0, finished: false }, readJson(path.join(runPath, 'state.json')) || {});
+  const team = Array.isArray(meta.team) ? meta.team : [];
+  let text = '';
+  try {
+    text = fs.readFileSync(path.join(runPath, 'chat.jsonl'), 'utf8');
+  } catch (e) {
+    // a run being created
+  }
+  const messages = parseChat(text, team.length ? team[0].name : null);
+  return {
+    id: path.basename(runPath),
+    path: runPath,
+    goal: meta.goal || (messages[0] && messages[0].content) || '',
+    created: meta.created || '',
+    team,
+    workspace: meta.workspace || path.join(runPath, 'workspace'),
+    ownFolder: !meta.workspace,
+    checkCommand: meta.check_command || null,
+    maxTurns: (meta.settings && meta.settings.max_turns) || null,
+    turns: state.turns || 0,
+    finished: !!state.finished,
+    kind: meta.kind === 'graph' ? 'graph' : 'team',
+    graphName: meta.kind === 'graph' ? ((meta.graph && meta.graph.name) || 'graph') : null,
+    waiting: Array.isArray(state.waiting) ? state.waiting : [],
+    running: Array.isArray(state.running) ? state.running : [],
+    paused: !!state.paused,
+    messages,
+  };
+}
+
+/** Runs, newest first. */
+function listRuns(dir = runsDir(), limit = 50) {
+  let names;
+  try {
+    names = fs.readdirSync(dir);
+  } catch (e) {
+    return [];
+  }
+  return names
+    .filter((n) => fs.existsSync(path.join(dir, n, 'chat.jsonl')))
+    .sort()
+    .reverse()
+    .slice(0, limit)
+    .map((n) => readRun(path.join(dir, n)));
+}
+
+/** What a run is doing now, for the sidebar and the chat header. */
+function runState(run, watching) {
+  if (run.finished) return { key: 'finished', text: 'finished' };
+  if (run.kind === 'graph') return graphRunState(run, watching);
+  const last = run.messages[run.messages.length - 1];
+  const seats = run.team.map((s) => s.name);
+  if (last && last.to === HUMAN) return { key: 'waiting', text: 'waiting for you' };
+  if (watching) {
+    if (last && seats.includes(last.to)) return { key: 'working', text: `${last.to} is working`, seat: last.to };
+    return { key: 'watching', text: 'watching' };
+  }
+  return { key: 'paused', text: 'paused' };
+}
+
+/** A graph run keeps what it is doing in state.json: the nodes running, and what waits for you. */
+function graphRunState(run, watching) {
+  const names = [...new Set(run.running.map((a) => a.node))];
+  if (watching && names.length) {
+    return { key: 'working', text: `${names.join(', ')} ${names.length > 1 ? 'are' : 'is'} working`, seat: names.join(', ') };
+  }
+  if (run.waiting.some((w) => w.kind === 'choose')) return { key: 'waiting', text: 'waiting for your choice' };
+  if (run.waiting.length || run.paused) return { key: 'waiting', text: 'waiting for you' };
+  if (watching) return { key: 'watching', text: 'watching' };
+  return { key: 'paused', text: 'paused' };
+}
+
+/** A seat as the CLI's --seat flag: [NAME=]PROVIDER[:MODEL][@ROLE] */
+function seatSpec(seat) {
+  let spec = seat.provider;
+  if (seat.model) spec += `:${seat.model}`;
+  if (seat.role) spec += `@${seat.role}`;
+  if (seat.name) spec = `${seat.name}=${spec}`;
+  return spec;
+}
+
+function defaultRoles(n) {
+  if (n <= 2) return ['builder', 'reviewer'];
+  return ['planner', 'builder', ...Array(n - 2).fill('reviewer')];
+}
+
+function uniqueName(base, taken) {
+  base = base === 'openai-compatible' ? 'openai' : base;
+  let name = base;
+  for (let i = 2; taken.includes(name); i++) name = `${base}-${i}`;
+  return name;
+}
+
+/** Why a seat name cannot be used, or null. Same rules as seat_name_error in core.py. */
+function seatNameError(name, taken = []) {
+  if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(name || '')) return 'Use up to 32 lowercase letters, digits, - and _';
+  if (RESERVED.has(name)) return `"${name}" is reserved`;
+  if (taken.includes(name)) return `Another seat is already named "${name}"`;
+  return null;
+}
+
+function suggestProvider(role, ready, used) {
+  for (const p of PREFERRED[role] || []) if (ready.includes(p) && !used.includes(p)) return p;
+  const rest = ready.filter((p) => !used.includes(p));
+  return rest[0] || ready[0] || 'claude';
+}
+
+function shorten(text, limit = 60) {
+  const flat = String(text || '').split(/\s+/).filter(Boolean).join(' ');
+  return flat.length <= limit ? flat : `${flat.slice(0, limit - 1)}…`;
+}
+
+/** Bytes in a folder and everything under it (0 if it does not exist). */
+function dirSize(dir) {
+  let total = 0;
+  let entries;
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch (e) {
+    return 0;
+  }
+  for (const e of entries) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) total += dirSize(p);
+    else if (e.isFile()) {
+      try {
+        total += fs.statSync(p).size;
+      } catch (err) {
+        // gone meanwhile
+      }
+    }
+  }
+  return total;
+}
+
+/** The same sizes the CLI prints (legion/tools.py human_size). */
+function humanSize(n) {
+  const units = ['bytes', 'KB', 'MB', 'GB'];
+  let i = 0;
+  while (n >= 1024 && i < units.length - 1) {
+    n /= 1024;
+    i++;
+  }
+  return i === 0 ? `${Math.round(n)} bytes` : `${n.toFixed(1)} ${units[i]}`;
+}
+
+/** Text for a pseudoterminal, which needs \r\n line ends. */
+function toTerminal(text) {
+  return String(text).replace(/\r?\n/g, '\r\n');
+}
+
+/** Is `child` the folder `parent` or inside it? */
+function isInside(child, parent) {
+  const rel = path.relative(path.resolve(parent), path.resolve(child));
+  return rel === '' || (!!rel && !rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+/** The id of the run's last message when it is yours, to an agent, and nobody has answered it yet; else null.
+ * A watcher that ends just as you send a message leaves it like this. */
+function unansweredMessage(runPath) {
+  let text = '';
+  try {
+    text = fs.readFileSync(path.join(runPath, 'chat.jsonl'), 'utf8');
+  } catch (e) {
+    return null;
+  }
+  const msgs = parseChat(text);
+  const last = msgs[msgs.length - 1];
+  if (!last || last.from !== HUMAN) return null;
+  const to = Array.isArray(last.to) ? last.to : [last.to];
+  return to.some((t) => t && t !== HUMAN) ? last.id : null;
+}
+
+/** A name for a saved key: what `legion auth set NAME` accepts. */
+function isKeyName(name) {
+  return /^[a-z0-9][a-z0-9_-]{0,31}$/.test(String(name || ''));
+}
+
+/** A GitHub gist link (or a bare gist id), as `legion graph open` accepts. */
+function isGistLink(text) {
+  const t = String(text || '').trim();
+  return /^(?:https?:\/\/)?(?:gist\.github\.com|gist\.githubusercontent\.com)\/(?:[A-Za-z0-9-]+\/)?[0-9a-f]{20,40}(?:[/#?].*)?$/.test(t)
+    || /^(?:https?:\/\/)?api\.github\.com\/gists\/[0-9a-f]{20,40}\/?$/.test(t) || /^[0-9a-f]{20,40}$/.test(t);
+}
+
+module.exports = {
+  HUMAN, legionHome, runsDir, cliCandidates, readJson, parseChat, readRun, listRuns, runState, seatSpec,
+  defaultRoles, uniqueName, seatNameError, suggestProvider, shorten, toTerminal, isInside, dirSize, humanSize,
+  isKeyName, isGistLink, unansweredMessage,
+};

@@ -1,0 +1,648 @@
+"""The LLM providers a seat can use: how to call each one, how to tell whether it is ready, and its models.
+
+Agent CLIs (claude, codex, gemini via agy) work in the shared folder with their own tools.
+Chat services (ollama, openrouter, any OpenAI-compatible API) have no tools; the watcher pastes the folder
+into their prompt and writes back the files they send (see core.NO_TOOLS).
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from . import keystore
+
+from .util import TurnError, one_line, say_line, tail
+
+# ---------------------------------------------------------------- the registry
+
+PROVIDERS = {
+    "claude": {
+        "label": "Claude, through the Claude Code CLI",
+        "kind": "claude",
+        "defaults": {"exe": ["claude"], "permission_mode": "acceptEdits",
+                     "allowed_tools": ["Bash(python:*)", "Bash(py:*)", "Bash(pytest:*)", "Bash(node:*)"],
+                     "disallowed_tools": ["PowerShell"], "extra_args": []},
+        "setup": "Install Claude Code (npm install -g @anthropic-ai/claude-code; needs a paid Claude plan), then run: claude auth login",
+    },
+    "codex": {
+        "label": "OpenAI models, through the Codex CLI",
+        "kind": "codex",
+        "defaults": {"exe": ["codex", "~/.codex/plugins/.plugin-appserver/codex.exe"],
+                     "sandbox": "workspace-write", "effort": "high", "extra_args": []},
+        "setup": "npm install -g @openai/codex, then run: codex login",
+    },
+    "gemini": {
+        "label": "Gemini, through the Antigravity CLI (agy)",
+        "kind": "antigravity",
+        "defaults": {"exe": ["agy", "~/AppData/Local/agy/bin/agy.exe", "~/.local/bin/agy"],
+                     "mode": "accept-edits", "effort": None, "settings": None, "extra_args": []},
+        "setup": "Install the Antigravity CLI (see https://antigravity.google), then run agy once to sign in with Google",
+    },
+    "ollama": {
+        "label": "Open models through Ollama (downloaded, or :cloud with an Ollama plan)",
+        "kind": "ollama",
+        "defaults": {"host": "http://127.0.0.1:11434", "options": {"num_ctx": 32768, "temperature": 0.2},
+                     "think": None, "can_write": False, "snapshot_chars": 60000},
+        "setup": "Install Ollama (https://ollama.com) and start it",
+    },
+    "openrouter": {
+        "label": "Open models through OpenRouter (free ones need only a free key)",
+        "kind": "openai",
+        "defaults": {"base_url": "https://openrouter.ai/api/v1", "api_key_env": "OPENROUTER_API_KEY", "key": "openrouter",
+                     "response_format": "json_schema", "extra_body": {"provider": {"require_parameters": True}},
+                     "temperature": 0.2, "can_write": False, "snapshot_chars": 60000},
+        "setup": "Create a free key at https://openrouter.ai/keys, then run: legion auth set openrouter",
+    },
+    "openai-compatible": {
+        "label": "Any OpenAI-compatible API (Groq, Together, LM Studio, ...)",
+        "kind": "openai",
+        "defaults": {"base_url": None, "api_key_env": None, "key": None, "response_format": "json_schema",
+                     "temperature": 0.2, "can_write": False, "snapshot_chars": 60000},
+        "setup": "Set base_url and model on the seat, and save its key with: legion auth set NAME (then \"key\": \"NAME\")",
+    },
+}
+ALIASES = {"agy": "gemini", "antigravity": "gemini", "claude-code": "claude", "openai": "openai-compatible"}
+NO_TOOL_KINDS = ("ollama", "openai")
+AUTH_MODES = ("subscription", "api-key")
+# Agent CLIs that can run on an API key instead of a subscription: (saved key name, variable the CLI reads,
+# variables removed from a subscription seat's environment so a stray key cannot switch it to paid API use).
+AGENT_KEYS = {"claude": ("anthropic", "ANTHROPIC_API_KEY", ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")),
+              "codex": ("openai", "CODEX_API_KEY", ("CODEX_API_KEY", "OPENAI_API_KEY")),
+              "antigravity": ("gemini", "GEMINI_API_KEY", ("GEMINI_API_KEY", "GOOGLE_API_KEY"))}
+# No agent CLI sees any of these (agents run commands, which could spend the keys), except the one key an
+# API-key seat signs in with.
+KEY_VARS = {v for _, _, names in AGENT_KEYS.values() for v in names} | {"OPENROUTER_API_KEY", "LEGION_GITHUB_TOKEN"}
+
+
+def canonical(name):
+    name = (name or "").strip().lower()
+    name = ALIASES.get(name, name)
+    if name not in PROVIDERS:
+        raise ValueError(f"unknown provider {name!r}; choose from: {', '.join(PROVIDERS)}")
+    return name
+
+
+def resolve(seat):
+    """A seat from the config ({name, provider, model, role, ...overrides}) merged over its provider's defaults."""
+    key = canonical(seat.get("provider"))
+    merged = json.loads(json.dumps(PROVIDERS[key]["defaults"]))
+    for k, v in seat.items():
+        if k not in ("name", "provider", "role"):
+            merged[k] = v
+    merged["kind"], merged["provider"] = PROVIDERS[key]["kind"], key
+    return merged
+
+
+# ---------------------------------------------------------------- running things
+
+def resolve_exe(candidates):
+    for c in candidates or []:
+        c = os.path.expanduser(c)
+        if "/" in c or "\\" in c:
+            if os.path.isfile(c):
+                return c
+        else:
+            found = shutil.which(c)
+            if found:
+                return found
+    return None
+
+
+def run_process(cmd, stdin_text, cwd, timeout, env=None):
+    started = time.time()
+    try:
+        p = subprocess.run(cmd, input=stdin_text, capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", cwd=str(cwd) if cwd else None, timeout=timeout, env=env)
+    except subprocess.TimeoutExpired:
+        raise TurnError(f"no answer within {timeout}s")
+    except OSError as e:
+        raise TurnError(f"could not start {cmd[0]}: {e}")
+    return p.returncode, p.stdout, p.stderr, time.time() - started
+
+
+def error_text(body):
+    """The readable part of an error body such as {"error": {"message": ...}} or {"error": "..."}."""
+    try:
+        data = json.loads(body)
+    except ValueError:
+        return tail(body, 400)
+    err = data.get("error", data) if isinstance(data, dict) else data
+    if isinstance(err, dict):
+        err = err.get("message") or err
+    return str(err)[:400]
+
+
+def http_json(url, body=None, headers=None, timeout=30, who="server", local=False):
+    """GET (body None) or POST JSON; return (parsed reply, seconds). Every failure becomes a TurnError."""
+    data = None if body is None else json.dumps(body).encode("utf-8")
+    request = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json", **(headers or {})})
+    # A local server is reached directly; remote services go through the system's proxy settings, if any.
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({})) if local else urllib.request.build_opener()
+    started = time.time()
+    try:
+        with opener.open(request, timeout=timeout) as response:
+            out = response.read().decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as e:
+        hint = " (rate limit)" if e.code == 429 else ""
+        raise TurnError(f"{who} {e.code}{hint}: {error_text(e.read().decode('utf-8', 'replace'))}")
+    except TimeoutError:
+        raise TurnError(f"no answer within {timeout}s")
+    except urllib.error.URLError as e:
+        if isinstance(e.reason, TimeoutError):
+            raise TurnError(f"no answer within {timeout}s")
+        raise TurnError(f"{who} is not reachable at {url} ({e.reason})" + ("; start the Ollama app" if local else ""))
+    secs = time.time() - started
+    try:
+        parsed = json.loads(out)
+    except ValueError:
+        raise TurnError(f"{who} returned no JSON: {tail(out, 400)}")
+    if isinstance(parsed, dict) and parsed.get("error"):
+        raise TurnError(f"{who}: {error_text(out)}")
+    return parsed, secs
+
+
+def get_api_key(name):
+    """An API key from an environment variable (see keystore.env_value)."""
+    return keystore.env_value(name) if name else None
+
+
+def seat_key(seat):
+    """The key a chat-API seat sends: its api_key_env variable, else the saved key it names."""
+    if seat.get("api_key_env"):
+        value = keystore.env_value(seat["api_key_env"])
+        if value:
+            return value
+    if seat.get("key"):
+        return keystore.get(seat["key"])[0]
+    return None
+
+
+def missing_key_text(seat):
+    parts = []
+    if seat.get("key"):
+        parts.append(f"no {seat['key']} key is saved (run  legion auth set {seat['key']})")
+    if seat.get("api_key_env"):
+        parts.append(f"the environment variable {seat['api_key_env']} is not set")
+    return " and ".join(parts)
+
+
+def auth_error(seat):
+    """Why a seat's sign-in settings cannot work, or None."""
+    provider = canonical(seat.get("provider"))
+    auth = seat.get("auth")
+    if auth is not None and auth not in AUTH_MODES:
+        return f'"auth" must be "subscription" or "api-key", not {auth!r}'
+    if auth == "api-key" and PROVIDERS[provider]["kind"] not in AGENT_KEYS:
+        return f'"auth" is only for claude, codex and gemini, not {provider}'
+    if seat.get("key") is not None and keystore.name_error(seat["key"]):
+        return f'"key" names a saved key: {keystore.name_error(seat["key"])}'
+    return None
+
+
+def secret_text(found):
+    return (f"{', '.join(found)} looks like an API key or token. Keys never go in these files: save it with  "
+            f"legion auth set NAME  and give the seat only the name (\"key\": \"NAME\")")
+
+
+def agent_env(seat, kind):
+    """The environment for an agent CLI. A subscription seat gets no API-key variables at all, so it cannot
+    switch to paid API use by accident; an API-key seat gets its own key, and only that one."""
+    key_name, var, _ = AGENT_KEYS[kind]
+    env = {k: v for k, v in os.environ.items() if k.upper() not in KEY_VARS and k != "CLAUDECODE"}
+    if seat.get("auth") == "api-key":
+        name = seat.get("key") or key_name
+        value, _ = keystore.get(name)
+        if not value:
+            raise TurnError(f"this seat signs in with an API key, but no {name} key is saved: run  legion auth set {name}")
+        env[var] = value
+    return env
+
+
+def is_local(url):
+    return (urllib.parse.urlparse(url).hostname or "") in ("127.0.0.1", "localhost", "::1")
+
+
+# ---------------------------------------------------------------- adapters: one agent turn
+# Each takes (seat, prompt, ctx) and returns (reply object or text, raw output for the log, seconds).
+# ctx: workspace, turn_dir, tag, schema, timeout.
+
+def call_claude(seat, prompt, ctx):
+    exe = resolve_exe(seat.get("exe"))
+    if not exe:
+        raise TurnError("the claude command was not found")
+    cmd = [exe, "-p", "--output-format", "json",
+           "--json-schema", json.dumps(ctx["schema"], separators=(",", ":")),
+           "--permission-mode", seat.get("permission_mode", "acceptEdits")]
+    if ctx.get("extra_dirs"):
+        cmd += ["--add-dir", *ctx["extra_dirs"]]  # variadic: ends at the next option
+    if seat.get("model"):
+        cmd += ["--model", seat["model"]]
+    cmd += seat.get("extra_args") or []
+    if seat.get("disallowed_tools"):
+        cmd += ["--disallowedTools", *seat["disallowed_tools"]]  # variadic: ends at the next option
+    if seat.get("allowed_tools"):
+        cmd += ["--allowedTools", *seat["allowed_tools"]]  # variadic, so it goes last
+    env = agent_env(seat, "claude")  # also lets it start when the watcher runs inside Claude Code (no CLAUDECODE)
+    rc, out, err, secs = run_process(cmd, prompt, ctx["workspace"], ctx["timeout"], env)
+    raw = f"command: {subprocess.list2cmdline(cmd)}\n\n{out}\n--- stderr ---\n{err}"
+    try:
+        data = json.loads(out)
+    except ValueError:
+        raise TurnError(f"claude printed no JSON (exit {rc}): {tail(out + err, 600)}")
+    if data.get("is_error"):
+        raise TurnError(f"claude: {data.get('result') or data.get('subtype')}")
+    denied = data.get("permission_denials") or []
+    if denied:  # not fatal, but a sign that allowed_tools is missing something
+        said = [str((d.get("tool_input") or {}).get("command") or d.get("tool_name")) for d in denied]
+        say_line(f"note: claude was refused {len(denied)} tool call(s): " + " | ".join(one_line(s, 80) for s in said))
+    structured = data.get("structured_output")
+    if not isinstance(structured, dict):  # older CLI versions: take any reply-shaped object
+        structured = next((v for v in data.values() if isinstance(v, dict) and "content" in v and "status" in v), None)
+    return (structured if isinstance(structured, dict) else data.get("result", "")), raw, secs
+
+
+def call_codex(seat, prompt, ctx):
+    exe = resolve_exe(seat.get("exe"))
+    if not exe:
+        raise TurnError("the codex command was not found")
+    schema_file = ctx["turn_dir"] / f"{ctx['tag']}.schema.json"
+    schema_file.write_text(json.dumps(ctx["schema"]), encoding="utf-8")
+    last_file = ctx["turn_dir"] / f"{ctx['tag']}.last.txt"
+    cmd = [exe, "exec", "--ephemeral", "--skip-git-repo-check", "--color", "never",
+           "-s", seat.get("sandbox", "workspace-write"), "-C", str(ctx["workspace"]),
+           "--output-schema", str(schema_file), "-o", str(last_file)]
+    if seat.get("model"):
+        cmd += ["-m", seat["model"]]
+    if seat.get("effort"):
+        cmd += ["-c", f'model_reasoning_effort="{seat["effort"]}"']
+    for d in ctx.get("extra_dirs") or []:
+        cmd += ["--add-dir", d]
+    cmd += seat.get("extra_args") or []
+    cmd.append("-")  # read the prompt from stdin
+    rc, out, err, secs = run_process(cmd, prompt, ctx["workspace"], ctx["timeout"], agent_env(seat, "codex"))
+    raw = f"command: {subprocess.list2cmdline(cmd)}\n\n{out}\n--- stderr ---\n{err}"
+    text = last_file.read_text(encoding="utf-8") if last_file.exists() else out
+    if not text.strip():
+        raise TurnError(f"codex gave no final message (exit {rc}): {tail(err, 600)}")
+    return text, raw, secs
+
+
+class Refused(TurnError):
+    """The CLI ended the turn early because the agent tried something it may not do unattended. A retry that
+    says so can work, so it carries the output for the turn log."""
+
+    def __init__(self, message, raw="", secs=0.0):
+        super().__init__(message)
+        self.raw, self.secs = raw, secs
+
+
+def allowed_commands(seat):
+    """Command prefixes an agent CLI may run unattended: [] for none, None when it is not limited."""
+    kind = seat.get("kind")
+    if kind == "claude":
+        tools_ = seat.get("allowed_tools") or []
+        if "Bash" in tools_ or seat.get("permission_mode") == "bypassPermissions":
+            return None
+        return [m.group(1).strip() for t in tools_ for m in [re.match(r"^Bash\(([^:)]+)(?::\*)?\)$", str(t))] if m]
+    if kind == "antigravity":
+        rules = (((seat.get("settings") or {}).get("permissions") or {}).get("allow")) or []
+        if "command(*)" in rules:
+            return None
+        return [r[len("command("):-1].strip() for r in rules if isinstance(r, str) and r.startswith("command(") and r.endswith(")")]
+    return None
+
+
+def limits_note(seat):
+    """What an agent CLI may not do unattended, for its prompt, so it does not lose its turn trying."""
+    allowed = allowed_commands(seat)
+    if allowed is None:
+        return ""
+    ends = ", and trying one ends your turn with no reply" if seat.get("kind") == "antigravity" else ""
+    if allowed:
+        return (f"\n\nCOMMANDS YOU MAY RUN: only commands that start with {', '.join(allowed)}. Any other command "
+                f"(even one that only lists or reads files) is refused{ends}. Use your file tools for files.")
+    return (f"\n\nCOMMANDS: you cannot run shell commands here, not even to list or read files: they are refused{ends}. "
+            "Use your file tools to list, read and write files, and say in your reply what should be run.")
+
+
+def call_antigravity(seat, prompt, ctx):
+    """Gemini through the Antigravity CLI (agy). Plain text on stdin is ignored by agy, so the prompt
+    goes in as one stream-json message, and the reply is the final "result" event."""
+    exe = resolve_exe(seat.get("exe"))
+    if not exe:
+        raise TurnError("the agy command was not found")
+    schema_file = ctx["turn_dir"] / f"{ctx['tag']}.schema.json"
+    schema_file.write_text(json.dumps(ctx["schema"]), encoding="utf-8")
+    cmd = [exe, "-p", "", "--input-format", "stream-json", "--output-format", "stream-json",
+           "--json-schema", str(schema_file), "--mode", seat.get("mode", "accept-edits"),
+           "--print-timeout", f"{max(60, ctx['timeout'] - 30)}s"]
+    if seat.get("model"):
+        cmd += ["--model", seat["model"]]
+    if seat.get("effort"):
+        cmd += ["--effort", seat["effort"]]
+    settings = dict(seat.get("settings") or {})
+    if seat.get("auth") == "api-key":
+        settings["modelProvider"] = "gemini"  # agy's Gemini API mode, with GEMINI_API_KEY
+    if settings:
+        cmd += ["--settings", json.dumps(settings)]  # this session only, never saved
+    for d in ctx.get("extra_dirs") or []:
+        cmd += ["--add-dir", d]
+    cmd += seat.get("extra_args") or []
+    message = json.dumps({"event": "user", "message": {"content": prompt}}, ensure_ascii=False) + "\n"
+    rc, out, err, secs = run_process(cmd, message, ctx["workspace"], ctx["timeout"], agent_env(seat, "antigravity"))
+    raw = f"command: {subprocess.list2cmdline(cmd)}\n\n{out}\n--- stderr ---\n{err}"
+    result, refused = None, []
+    for line in out.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        if event.get("event") == "result":
+            result = event.get("result") or {}
+        step = event.get("step_update") or {}
+        info = step.get("tool_info") or {}
+        error = str((info.get("error") or {}).get("message") or "")
+        if step.get("state") == "ERROR" and "denied permission" in error:
+            refused.append((info.get("parameters") or {}).get("CommandLine") or info.get("name") or "?")
+    if result is None:
+        raise TurnError(f"agy gave no result (exit {rc}): {tail(err or out, 600)}")
+    if result.get("status") != "SUCCESS":
+        raise TurnError(f"agy: {result.get('status')}: {result.get('error') or tail(err, 400)}")
+    structured = result.get("structured_output")
+    if not isinstance(structured, dict) and not str(result.get("response") or "").strip() and \
+            (result.get("denied_actions") or refused):
+        what = "; ".join(dict.fromkeys(refused)) if refused else "an action that needs approval"
+        raise Refused(f"it tried to run a command this seat may not run unattended ({one_line(what, 120)}), "
+                      "and agy ended its turn", raw, secs)
+    return (structured if isinstance(structured, dict) else result.get("response", "")), raw, secs
+
+
+def call_ollama(seat, prompt, ctx):
+    """Any model the Ollama server can run: downloaded ones, and ":cloud" ones it runs remotely."""
+    if not seat.get("model"):
+        raise TurnError("this Ollama seat has no model set (see: legion models ollama)")
+    host = (seat.get("host") or "http://127.0.0.1:11434").rstrip("/")
+    body = {"model": seat["model"], "messages": [{"role": "user", "content": prompt}],
+            "stream": False, "format": ctx["schema"]}
+    for key in ("options", "think", "keep_alive"):
+        if seat.get(key) is not None:
+            body[key] = seat[key]
+    data, secs = http_json(host + "/api/chat", body, {}, ctx["timeout"], "ollama", local=is_local(host))
+    message = data.get("message") or {}
+    return message.get("content", ""), json.dumps(data, ensure_ascii=False, indent=1), secs
+
+
+def call_openai(seat, prompt, ctx):
+    """Any OpenAI-compatible chat API: OpenRouter by default; Groq, Together, LM Studio and others too."""
+    if not seat.get("model"):
+        raise TurnError("this seat has no model set")
+    if not seat.get("base_url"):
+        raise TurnError("this seat has no base_url set")
+    base = seat["base_url"].rstrip("/")
+    who = urllib.parse.urlparse(base).hostname or base
+    headers = dict(seat.get("headers") or {})
+    if seat.get("api_key_env") or seat.get("key"):
+        key = seat_key(seat)
+        if not key:
+            raise TurnError(missing_key_text(seat))
+        headers["Authorization"] = f"Bearer {key}"
+    body = {"model": seat["model"], "messages": [{"role": "user", "content": prompt}]}
+    if seat.get("temperature") is not None:
+        body["temperature"] = seat["temperature"]
+    mode = seat.get("response_format", "json_schema")
+    if mode == "json_schema":
+        schema = json.loads(json.dumps(ctx["schema"]))
+        if "files" in schema["properties"]:
+            schema["required"].append("files")  # strict mode wants every field required; [] means no files
+        body["response_format"] = {"type": "json_schema",
+                                   "json_schema": {"name": "reply", "strict": True, "schema": schema}}
+    elif mode == "json_object":
+        body["response_format"] = {"type": "json_object"}
+    extra = dict(seat.get("extra_body") or {})
+    if mode != "json_schema" and isinstance(extra.get("provider"), dict):
+        extra["provider"] = {k: v for k, v in extra["provider"].items() if k != "require_parameters"}
+    body.update(extra)
+    data, secs = http_json(base + "/chat/completions", body, headers, ctx["timeout"], who, local=is_local(base))
+    choices = data.get("choices") or []
+    if not choices:
+        raise TurnError(f"{who} returned no answer: {tail(json.dumps(data), 400)}")
+    message = choices[0].get("message") or {}
+    return message.get("content") or "", json.dumps(data, ensure_ascii=False, indent=1), secs
+
+
+ADAPTERS = {"claude": call_claude, "codex": call_codex, "antigravity": call_antigravity,
+            "ollama": call_ollama, "openai": call_openai}
+
+
+# ---------------------------------------------------------------- is it ready?
+# Each returns (state, detail). state: ready | missing | signed-out | off | no-key | manual.
+
+def _quick(cmd, timeout=30):
+    """Run a status command. API-key variables are left out, so it reports the subscription sign-in."""
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,
+                           env={k: v for k, v in os.environ.items() if k != "CLAUDECODE" and k.upper() not in KEY_VARS})
+        return p.returncode, (p.stdout or "") + (p.stderr or "")
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return -1, str(e)
+
+
+def detect_claude():
+    exe = resolve_exe(PROVIDERS["claude"]["defaults"]["exe"])
+    if not exe:
+        return "missing", "claude command not found"
+    rc, out = _quick([exe, "auth", "status"])
+    try:
+        data = json.loads(out[out.find("{"):])
+    except ValueError:
+        data = {}
+    if data.get("loggedIn"):
+        return "ready", "signed in" + (f" ({data['subscriptionType']} plan)" if data.get("subscriptionType") else "")
+    return "signed-out", "run: claude auth login"
+
+
+def detect_codex():
+    exe = resolve_exe(PROVIDERS["codex"]["defaults"]["exe"])
+    if not exe:
+        return "missing", "codex command not found"
+    rc, out = _quick([exe, "login", "status"])
+    if rc == 0 and "logged in" in out.lower():
+        return "ready", one_line(out, 60).lower()
+    return "signed-out", "run: codex login"
+
+
+def detect_gemini():
+    exe = resolve_exe(PROVIDERS["gemini"]["defaults"]["exe"])
+    if not exe:
+        return "missing", "agy command not found"
+    rc, out = _quick([exe, "usage"])
+    if rc != 0:
+        return "signed-out", "run agy once to sign in"
+    left = [line.split("\t") for line in out.splitlines() if "Remaining" in line]
+    detail = ", ".join(f"{p[1].replace(' Limit Remaining', '').lower()} quota {p[2]}" for p in left if len(p) >= 3)
+    return "ready", detail or "signed in"
+
+
+def detect_ollama():
+    host = PROVIDERS["ollama"]["defaults"]["host"]
+    try:
+        data, _ = http_json(host + "/api/version", timeout=3, who="ollama", local=True)
+    except TurnError:
+        return "off", "Ollama is not running (start the Ollama app)"
+    return "ready", f"running v{data.get('version', '?')}; :cloud models need an Ollama plan"
+
+
+def detect_openrouter():
+    d = PROVIDERS["openrouter"]["defaults"]
+    key = seat_key(d)
+    if not key:
+        return "no-key", "run: legion auth set openrouter (a free key from https://openrouter.ai/keys)"
+    try:
+        data, _ = http_json(d["base_url"] + "/key", headers={"Authorization": f"Bearer {key}"}, timeout=10,
+                            who="openrouter")
+    except TurnError as e:
+        if " 401" in str(e) or " 403" in str(e):
+            return "no-key", "the saved OpenRouter key was rejected; save a new one: legion auth set openrouter"
+        return "ready", f"key set (could not check it: {one_line(str(e), 60)})"
+    free = (data.get("data") or {}).get("free_model_daily_requests") or {}
+    if isinstance(free, dict) and free.get("limit") is not None:
+        return "ready", f"key set; free requests left today: {free.get('remaining')}/{free.get('limit')}"
+    return "ready", "key set"
+
+
+DETECTORS = {"claude": detect_claude, "codex": detect_codex, "gemini": detect_gemini,
+             "ollama": detect_ollama, "openrouter": detect_openrouter,
+             "openai-compatible": lambda: ("manual", "configure base_url, api_key_env and model by hand")}
+
+
+def detect_all():
+    """{provider: (state, detail)}, checked in parallel."""
+    with ThreadPoolExecutor(max_workers=len(DETECTORS)) as pool:
+        futures = {name: pool.submit(fn) for name, fn in DETECTORS.items()}
+        return {name: f.result() for name, f in futures.items()}
+
+
+# ---------------------------------------------------------------- which models
+
+def models_claude():
+    return [("opus", "alias for the latest Opus"), ("sonnet", "alias for the latest Sonnet"),
+            ("haiku", "alias for the latest Haiku"), ("fable", "alias for the latest Fable")]
+
+
+def models_codex():
+    seen, out = set(), []
+    for name in ("models_cache.json", "models_cache.codex_work_desktop.json"):
+        try:
+            data = json.loads((Path.home() / ".codex" / name).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        for m in data.get("models") or []:
+            if isinstance(m, dict) and m.get("visibility") == "list" and m.get("slug") not in seen:
+                seen.add(m["slug"])
+                out.append((m["slug"], m.get("description") or m.get("display_name") or ""))
+    return out
+
+
+def models_gemini():
+    exe = resolve_exe(PROVIDERS["gemini"]["defaults"]["exe"])
+    if not exe:
+        return []
+    rc, out = _quick([exe, "models"], timeout=60)
+    rows = [line.split("\t", 1) for line in out.splitlines() if "\t" in line]
+    return [(r[0].strip(), r[1].strip()) for r in rows]
+
+
+def cloud_name(name):
+    """Ollama's name for a cloud model: gpt-oss:20b -> gpt-oss:20b-cloud, glm-5.4 -> glm-5.4:cloud."""
+    return f"{name}-cloud" if ":" in name else f"{name}:cloud"
+
+
+def models_ollama():
+    out = []
+    try:
+        data, _ = http_json(PROVIDERS["ollama"]["defaults"]["host"] + "/api/tags", timeout=5, who="ollama", local=True)
+        for m in data.get("models") or []:
+            if m.get("remote_host") or str(m.get("name", "")).endswith("cloud"):
+                continue
+            size = m.get("size") or 0
+            out.append((m["name"], f"downloaded, {size / 1e9:.1f} GB, runs on this computer"))
+    except TurnError:
+        pass
+    try:
+        data, _ = http_json("https://ollama.com/api/tags", timeout=15, who="ollama.com")
+        for m in data.get("models") or []:
+            name = m.get("name") or m.get("model")
+            if name:
+                out.append((cloud_name(name), "runs on Ollama's servers; needs an Ollama plan"))
+    except TurnError:
+        pass
+    return out
+
+
+_OPENROUTER_CACHE = {}
+
+
+def openrouter_catalog():
+    if "models" not in _OPENROUTER_CACHE:
+        data, _ = http_json(PROVIDERS["openrouter"]["defaults"]["base_url"] + "/models", timeout=20, who="openrouter")
+        _OPENROUTER_CACHE["models"] = data.get("data") or []
+    return _OPENROUTER_CACHE["models"]
+
+
+def is_free(m):
+    p = m.get("pricing") or {}
+    return m["id"].endswith(":free") or (str(p.get("prompt")) in ("0", "0.0") and str(p.get("completion")) in ("0", "0.0"))
+
+
+def openrouter_format(model_id):
+    """The strongest reply format this OpenRouter model supports: json_schema, json_object or none."""
+    try:
+        m = next((m for m in openrouter_catalog() if m["id"] == model_id), None)
+    except TurnError:
+        return None
+    if not m:
+        return None
+    params = m.get("supported_parameters") or []
+    return "json_schema" if "structured_outputs" in params else "json_object" if "response_format" in params else "none"
+
+
+def models_openrouter(show_all=False):
+    try:
+        catalog = openrouter_catalog()
+    except TurnError:
+        return []
+    chosen = [m for m in catalog if show_all or is_free(m)]
+    def writes_text_only(m):  # skip music and image generators
+        out = (m.get("architecture") or {}).get("output_modalities") or ["text"]
+        return "text" in out and not ({"audio", "image"} & set(out))
+    chosen = [m for m in chosen if writes_text_only(m)]
+    out = []
+    for m in sorted(chosen, key=lambda m: (not is_free(m), m["id"])):
+        fmt = openrouter_format(m["id"])
+        note = {"json_schema": "enforced JSON", "json_object": "JSON mode", "none": "JSON from text"}.get(fmt, "")
+        out.append((m["id"], f"{'free, ' if is_free(m) else ''}{(m.get('context_length') or 0) // 1000}K context, {note}"))
+    return out
+
+
+def list_models(provider, show_all=False):
+    provider = canonical(provider)
+    return {"claude": models_claude, "codex": models_codex, "gemini": models_gemini, "ollama": models_ollama,
+            "openrouter": lambda: models_openrouter(show_all), "openai-compatible": lambda: []}[provider]()
+
+
+def seat_extras(provider, model):
+    """Settings a seat needs because of the model chosen (only OpenRouter's reply format, for now)."""
+    if canonical(provider) == "openrouter" and model:
+        fmt = openrouter_format(model)
+        if fmt and fmt != "json_schema":
+            return {"response_format": fmt}
+    return {}
