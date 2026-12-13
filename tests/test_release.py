@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import helpers  # noqa: F401  (a throwaway home and key store for these tests too)
 REPO = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("release", REPO / ".github" / "scripts" / "release.py")
 release = importlib.util.module_from_spec(spec)
