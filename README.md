@@ -31,15 +31,35 @@ New to it? The [tutorial](#tutorial-your-first-project-in-vs-code) builds a smal
 
 ## Install
 
-Python 3.10 or newer. No other Python packages are needed.
+You need Git and Python 3.10 or newer. No other Python packages are needed.
 
 ```
 git clone https://github.com/Subhajeet55/legion-of-agents.git
 cd legion-of-agents
-pip install .
+python -m pip install .
 ```
 
-That gives you the `legion` command. (`python -m legion_of_agents` works too.)
+That gives you the `legion` command. Check it with `legion --version`.
+
+- On macOS with Homebrew's Python, and on recent Linux, pip may refuse with *externally-managed-environment*. Then install [pipx](https://pipx.pypa.io) and run `pipx install .` in the same folder. It puts `legion` on your PATH too.
+- If your terminal says `legion` is not found, pip put it in a folder that is not on your PATH (pip's warning names the folder). Add that folder to PATH, or use `python -m legion_of_agents` in place of `legion`.
+
+Next, `legion providers` shows which LLM tools you already have. You need at least one, signed in: [Providers](#providers) says how to install each.
+
+### The VS Code extension
+
+It is not on the Marketplace yet. Get the `.vsix` file in one of two ways:
+
+- **Download it.** On the repository's GitHub page, open **Actions**, click the newest **CI** run with a green check, and under **Artifacts** download **vscode-extension**. Unzip it to get `legion-of-agents-0.1.0.vsix`. You must be signed in to GitHub, and a run's artifacts are deleted after 90 days.
+- **Build it.** This needs [Node.js](https://nodejs.org) 18 or newer:
+  ```
+  cd vscode
+  npx @vscode/vsce@3 package --no-dependencies
+  ```
+
+Then install it: in VS Code, open the **Extensions** view (Ctrl+Shift+X), click **…** at the top of the view, choose **Install from VSIX…**, and pick the file. Or, in a terminal: `code --install-extension legion-of-agents-0.1.0.vsix`.
+
+The extension runs the `legion` command, so install that first. If VS Code cannot find `legion` on your PATH, the extension tries `python -m legion_of_agents`. The `legion.command` setting overrides both. To work on the extension itself, open the `vscode` folder in VS Code and press F5 to run it in a development window.
 
 ## Quick start
 
@@ -66,15 +86,7 @@ The extension in [`vscode/`](https://github.com/Subhajeet55/legion-of-agents/tre
 - The watcher runs in a VS Code terminal, so you can see every step.
 - **Legion: New Graph** opens a graph editor: add agents, checks and choose nodes, drag arrows between them, and write each agent's task in a side panel. **Run** starts it; when parallel branches finish, the chat panel shows each result with a **Keep this one** button.
 
-The extension runs the `legion` command, so install that first. It is not on the Marketplace yet; to try it:
-
-```
-cd vscode
-npx @vscode/vsce package
-code --install-extension legion-of-agents-0.1.0.vsix
-```
-
-Or open the `vscode` folder in VS Code and press F5 to run it in a development window. If VS Code cannot find `legion` on your PATH, the extension tries `python -m legion_of_agents`; the `legion.command` setting overrides both.
+[Install](#the-vs-code-extension) says how to get and install it.
 
 ## Tutorial: your first project in VS Code
 
@@ -91,7 +103,7 @@ You give them a rules file that all three must follow, start the run, and watch 
 You need:
 
 - VS Code, and Python 3.10 or newer.
-- The `legion` command and the VS Code extension (see [Install](#install) and [In VS Code](#in-vs-code)).
+- The `legion` command and the VS Code extension (see [Install](#install) and [The VS Code extension](#the-vs-code-extension)).
 - At least one of these, signed in with your subscription: Claude Code (`claude`), Codex (`codex`), Antigravity for Gemini (`agy`), or the GitHub Copilot CLI (`copilot`). [Providers](#providers) says how to install each one. One is enough: step 5 shows how to use it for all three agents.
 
 ### Step 1: Make a folder for the project
