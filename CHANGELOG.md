@@ -10,5 +10,6 @@ The first version, under the name Legion of Agents (it was called orchestra whil
 - Agents that cannot run a command themselves (Gemini, chat-API models, or Claude and Copilot for programs outside their list) ask you with `ask_to_run`. The run waits, and the command runs in the agent's folder only if you allow it (`legion allow`/`legion deny`, or the buttons in the chat panel), once or for the rest of the run.
 - Each agent message records the model that wrote it (Opus 5.5, gpt-6.2-astra, Gemini 4 Hydrogen and so on), as its CLI or API reports it. The chat panel, the runs list, the graph editor and `legion show` show it, and a seat with no model set shows its provider's default.
 - Signing in with a subscription or an API key per seat; keys kept in the system's password store.
+- Lean Claude seats: only the built-in tools the work needs, none of your MCP servers or skills, and a system prompt the API can read from its cache on the next turn. A short turn costs about a tenth as much (`"lean": false` keeps your whole setup). The README prices a run at API rates and lists what makes it cheaper.
 - Sharing graphs as GitHub gists.
 - A VS Code extension: runs, a live chat panel, a team setup, and a graph editor.

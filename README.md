@@ -405,6 +405,24 @@ OpenRouter's free models allow 20 requests a minute, and 50 a day until the acco
 
 Use OpenRouter model IDs exactly as `legion models openrouter` prints them, `:free` included. OpenRouter answers a name it does not list exactly with a model it picks, which can be the paid version, so a run or `setup` with such a name stops and suggests the exact IDs. A paid model gets a note before the run (in VS Code, the run waits until you choose Start), and each paid turn prints what it cost.
 
+### What a run costs, and how to spend less
+
+With API keys you pay per token; with subscriptions the same tokens count against your plan's limits. Priced at API list rates (December 2026), one agent turn in the example runs cost about:
+
+| Seat | One turn |
+|---|---|
+| Claude, Opus 5.5 | $0.20 to $0.35 before lean seats (below) |
+| Codex, gpt-6.2-astra at `high` effort | $0.40 to $0.70 (estimated: Codex prints only a total) |
+| Gemini 4 Hydrogen | $0.07 to $0.15 |
+| A small OpenRouter model | under $0.001 |
+
+A five-turn run (a lead, a builder and a tester) came to about $1.25. What brings the cost down:
+
+- **Lean Claude seats (the default).** Each Claude turn is a new Claude Code session. With your own setup it loads every MCP server, skill and built-in tool you have (319 tools here) and rewrites about 18K tokens of prompt cache every turn, the largest part of its cost. A lean seat gets only `Read`, `Edit`, `Write`, `Glob`, `Grep` and `Bash` (plus any tool its `allowed_tools` name), no MCP servers or skills, and a system prompt that stays the same between turns, so the API reads it from the cache. Measured on Opus 5.5, a short turn cost $0.017 instead of $0.15 to $0.37. Set `"lean": false` on a seat for your whole Claude Code setup, or `builtin_tools` for your own list. Options an older Claude Code lacks are left out.
+- **A cheaper model where it is enough.** Per million tokens, gpt-6.2-astra costs $8 in and $40 out, gpt-6.2-sol $2 and $10; Claude Sonnet 5.5 costs half of Opus 5.5. A lead that only hands out work and reads reports rarely needs the largest model.
+- **Lower effort.** Reasoning tokens are billed as output. Codex seats default to `high`; `"effort": "medium"` or `"low"` uses fewer. Claude, Gemini and Copilot seats take `effort` too.
+- **Less history.** Each turn resends the conversation: the last `history_full_messages` messages (default 30) in full, older ones cut to 300 characters. In a 33-message run, 8 instead of 30 cut the lead's history by 39%, but the agent then sees less of what happened earlier.
+
 ## Sharing graphs
 
 A graph can be shared as a GitHub gist in your own GitHub account. There is no Legion of Agents server, and nothing else is uploaded.
@@ -532,6 +550,7 @@ Optional settings per seat (each provider has working defaults):
 | `auth`, `key` | `auth`: claude, codex, gemini; `key`: all | `subscription` (default) or `api-key`; the name of the saved key to use (default: the provider's). |
 | `exe`, `extra_args` | CLIs | Commands or paths to try (first found wins); extra arguments for that CLI. |
 | `allowed_tools`, `disallowed_tools`, `permission_mode` | claude | Tool permission rules, such as `Bash(python:*)`. |
+| `lean`, `builtin_tools`, `effort` | claude | `false` for your whole Claude Code setup (default `true`: see [What a run costs](#what-a-run-costs-and-how-to-spend-less)); the built-in tools it gets, as a list or `"default"` for all; `--effort`. |
 | `sandbox`, `effort` | codex | `--sandbox` mode (default `workspace-write`); reasoning effort (default `high`). |
 | `allow_tools`, `deny_tools`, `effort` | copilot | `--allow-tool` and `--deny-tool` rules, such as `shell(python:*)` or `write`; `--reasoning-effort`. |
 | `mode`, `effort`, `settings` | gemini | `--mode` (default `accept-edits`), `--effort`, and an agy settings object for that call only. |
@@ -545,7 +564,7 @@ Optional settings per seat (each provider has working defaults):
 
 Nobody approves their actions, so each seat is limited. Each agent's prompt says which commands it may run, so it does not waste its turn on refused ones:
 
-- **Claude**: edits files (`--permission-mode acceptEdits`) and runs only the shell commands in `allowed_tools` (by default `python`, `py`, `pytest` and `node`). Anything else is refused, and the watcher prints a note for each refused call. Its PowerShell tool is turned off so every command goes through that allowlist. Allowing `python` lets it run any Python code.
+- **Claude**: edits files (`--permission-mode acceptEdits`) and runs only the shell commands in `allowed_tools` (by default `python`, `py`, `pytest` and `node`). Anything else is refused, and the watcher prints a note for each refused call. Its PowerShell tool is turned off so every command goes through that allowlist. Allowing `python` lets it run any Python code. It starts lean: none of your MCP servers or skills, and only the built-in tools the work needs.
 - **Codex**: `--sandbox workspace-write`, so it writes only inside the shared folder, with no approvals. Runs are `--ephemeral`, so they do not fill your Codex history.
 - **Gemini (agy)**: `--mode accept-edits` edits files in the shared folder; shell commands are refused, since nobody can approve them. agy then ends the agent's turn with no reply, so the agent is told this in its prompt, and if it tries anyway it gets one retry that names the refused command. agy ignores allow rules given for one session (`--settings`) when it runs headless, so Gemini runs commands only by asking you (below).
 - **Copilot**: edits files (`--allow-tool write`) and runs only the shell commands its `allow_tools` allow (by default `python`, `py`, `pytest` and `node`), plus commands Copilot knows only read. Anything else is refused, Copilot carries on without it, and the watcher prints a note for each refused call. Its built-in GitHub tools are turned off (`--disable-builtin-mcps`), since they would act as your own GitHub account. Short prompts go on the command line; a prompt too long for one goes into a temporary file that Copilot reads, deleted after the turn.

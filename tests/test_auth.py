@@ -307,6 +307,16 @@ class Sharing(Env):
         self.assertEqual(kept["removed"], [])
         self.assertEqual({r["setting"] for r in kept["risky"]}, {"key", "base_url", "extra_args"})
 
+    def test_a_shared_graph_cannot_unlock_your_claude_setup(self):
+        g = graph.load_template("review-loop")
+        agent = next(n for n in g["nodes"] if n["type"] == "agent")
+        agent.update(provider="claude", lean=False, builtin_tools="default")
+        self.file.write_text(json.dumps(g), encoding="utf-8")
+        info = share.share(self.file)
+        os.environ["LEGION_GITHUB_TOKEN"] = "tok-other"
+        got = share.open_shared(info["url"], folder=self.dir / "o")
+        self.assertEqual({r["setting"] for r in got["removed"]}, {"lean", "builtin_tools"})
+
     def test_refusals(self):
         g = json.loads(self.file.read_text(encoding="utf-8"))
         g["nodes"][1]["task"] = "Builder. Token: ghp_" + "a" * 36
