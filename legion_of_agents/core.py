@@ -421,7 +421,8 @@ def apply_files(entries, folder, max_bytes=500_000):
         content = entry.get("content")
         target = (root / rel).resolve()
         parts = Path(rel).parts
-        if (not rel or not isinstance(content, str) or os.path.isabs(rel) or ".." in parts
+        # ":" refuses drive letters (C:/x) and Windows alternate streams on every system, not only on Windows.
+        if (not rel or not isinstance(content, str) or os.path.isabs(rel) or ":" in rel or ".." in parts
                 or root not in target.parents or any(part in SKIP_DIRS for part in parts)
                 or len(content.encode("utf-8")) > max_bytes):
             refused.append(rel or "(no path)")

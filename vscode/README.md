@@ -2,7 +2,7 @@
 
 Let Claude, Codex, Gemini and open models work on one goal together, with no human relaying messages between them. One plans, one builds, one reviews, or any mix you choose. Or draw the flow as a graph, with branches that run in parallel.
 
-This extension is a front end for the Legion of Agents command-line tool, `legion`, which does the work. Install that first: `pip install .` in the repository folder (see the main README there).
+This extension is a front end for the Legion of Agents command-line tool, `legion`, which does the work. Install that first: see [Install](https://github.com/Subhajeet55/legion-of-agents#install) in the main README.
 
 ## What you get
 

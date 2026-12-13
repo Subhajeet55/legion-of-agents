@@ -31,9 +31,9 @@ Team for this run
 
 Python 3.10 or newer. No other Python packages are needed.
 
-Clone this repository, then in its folder:
-
 ```
+git clone https://github.com/Subhajeet55/legion-of-agents.git
+cd legion-of-agents
 pip install .
 ```
 
