@@ -38,7 +38,7 @@ class TempHome(unittest.TestCase):
 
 
 class FakeServer:
-    """Answers POST requests from a queue, or from a function of the request body. Records every request."""
+    """Answers requests from a queue, or from a function of the request body (None for a GET). Records each one."""
 
     def __init__(self, responder=None):
         self.requests = []
@@ -47,8 +47,12 @@ class FakeServer:
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.do_POST()
+
             def do_POST(self):
-                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                length = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(length)) if length else None
                 outer.requests.append({"path": self.path, "headers": dict(self.headers), "body": body})
                 status, reply = outer.queue.pop(0) if outer.queue else outer.responder(body)
                 data = json.dumps(reply).encode()

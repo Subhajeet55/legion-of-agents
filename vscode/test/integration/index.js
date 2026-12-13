@@ -291,6 +291,50 @@ exports.run = async function run() {
       assert.ok(!fs.existsSync(path.join(run, 'tools')), 'the tools are still there');
       await waitFor(() => panel.lastPayload.toolsSize === 0, 5000, 'the panel to drop its Delete tools button');
     }],
+
+    ['a run with a paid OpenRouter model starts only after you agree', async () => {
+      // A stand-in for OpenRouter's public model list; nothing is sent to OpenRouter.
+      const list = http.createServer((req, res) => {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ data: [
+          { id: 'vendor/paid-model', pricing: { prompt: '0.000001', completion: '0.000002' } },
+          { id: 'vendor/paid-model:free', pricing: { prompt: '0', completion: '0' } }] }));
+      });
+      await new Promise((r) => list.listen(0, '127.0.0.1', r));
+      servers.push(list);
+      process.env.LEGION_OPENROUTER_API = `http://127.0.0.1:${list.address().port}/api/v1`;
+      const asked = [];
+      const previous = api.setConfirmRun(async (notes) => { asked.push(...notes); return false; });
+      try {
+        fs.writeFileSync(path.join(project, 'legion.json'), JSON.stringify({ seats: [
+          { name: 'builder', provider: 'openai-compatible', base_url: 'http://127.0.0.1:9/v1', model: 'm', role: 'builder',
+            can_write: true },
+          { name: 'critic', provider: 'openrouter', model: 'vendor/paid-model', role: 'reviewer' }] }));
+        const id = await vscode.commands.executeCommand('legion.start',
+          { goal: 'A paid run', useSavedTeam: true, workspace: null, check: '' });
+        assert.ok(id, 'start returned no run id');
+        assert.strictEqual(asked.length, 1, 'it did not ask, or asked more than once');
+        assert.match(asked[0], /^seat critic: vendor\/paid-model is paid per use.*vendor\/paid-model:free$/);
+        await new Promise((r) => setTimeout(r, 1500));
+        assert.ok(!api.watchers.has(id), 'the watcher started although you said no');
+        assert.ok(!readState(path.join(home, 'runs', id)).turns, 'a run you declined has turns');
+        assert.ok(api.panels.has(id), 'no chat panel, so no Resume button');
+
+        asked.length = 0; // a free model: no question, and the run starts
+        const free = JSON.parse(fs.readFileSync(path.join(project, 'legion.json'), 'utf8'));
+        free.seats[1].model = 'vendor/paid-model:free';
+        fs.writeFileSync(path.join(project, 'legion.json'), JSON.stringify(free));
+        const id2 = await vscode.commands.executeCommand('legion.start',
+          { goal: 'A free run', useSavedTeam: true, workspace: null, check: '' });
+        assert.ok(id2, 'start returned no run id');
+        assert.strictEqual(asked.length, 0, 'it asked about a free model');
+        await waitFor(() => api.watchers.has(id2) || readState(path.join(home, 'runs', id2)).turns, 10000, 'the free run to start');
+        await vscode.commands.executeCommand('legion.stop', id2);
+      } finally {
+        api.setConfirmRun(previous);
+        delete process.env.LEGION_OPENROUTER_API;
+      }
+    }],
   ];
 
   let failed = 0;
