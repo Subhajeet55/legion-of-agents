@@ -595,8 +595,10 @@ _OPENROUTER_CACHE = {}
 
 
 def openrouter_catalog():
+    """OpenRouter's public model list. LEGION_OPENROUTER_API points elsewhere (the VS Code tests use a fake)."""
     if "models" not in _OPENROUTER_CACHE:
-        data, _ = http_json(PROVIDERS["openrouter"]["defaults"]["base_url"] + "/models", timeout=20, who="openrouter")
+        base = (os.environ.get("LEGION_OPENROUTER_API") or PROVIDERS["openrouter"]["defaults"]["base_url"]).rstrip("/")
+        data, _ = http_json(base + "/models", timeout=20, who="openrouter")
         _OPENROUTER_CACHE["models"] = data.get("data") or []
     return _OPENROUTER_CACHE["models"]
 

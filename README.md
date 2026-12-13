@@ -192,7 +192,7 @@ The names are `anthropic`, `openai`, `gemini`, `openrouter`, or one of your own 
 
 OpenRouter's free models allow 20 requests a minute, and 50 a day until the account has bought 10 credits (then 1,000 a day). Each agent turn is one request. `legion providers` shows how many free requests you have left today.
 
-Use OpenRouter model IDs exactly as `legion models openrouter` prints them, `:free` included. OpenRouter answers a name it does not list exactly with a model it picks, which can be the paid version, so a run or `setup` with such a name stops and suggests the exact IDs. A paid model gets a note before the run, and each paid turn prints what it cost.
+Use OpenRouter model IDs exactly as `legion models openrouter` prints them, `:free` included. OpenRouter answers a name it does not list exactly with a model it picks, which can be the paid version, so a run or `setup` with such a name stops and suggests the exact IDs. A paid model gets a note before the run (in VS Code, the run waits until you choose Start), and each paid turn prints what it cost.
 
 ## Sharing graphs
 

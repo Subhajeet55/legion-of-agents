@@ -44,18 +44,23 @@ def finish_seat(seat):
     return seat
 
 
-def check_models(seats, label="seat"):
-    """Stop before a run or a save if an OpenRouter model name is not exact; say so when one is paid."""
-    errors = []
+def check_models(seats, label="seat", quiet=False):
+    """Stop before a run or a save if an OpenRouter model name is not exact. Returns notes, such as a paid model;
+    they are printed too, unless quiet (--json returns them instead, and VS Code asks before starting)."""
+    errors, notes = [], []
     for seat in seats:
         error, warning = providers.openrouter_check(seat)
         who = seat.get("name") or seat.get("id") or seat.get("provider")
         if error:
             errors.append(f"{label} {who}: {error}")
         elif warning:
-            print(yellow(f"note: {label} {who}: {warning}"), file=sys.stderr)
+            notes.append(f"{label} {who}: {warning}")
     if errors:
         raise SystemExit("\n".join(errors))
+    if not quiet:
+        for note in notes:
+            print(yellow(f"note: {note}"), file=sys.stderr)
+    return notes
 
 
 def parse_seat(spec):
@@ -333,7 +338,8 @@ def cmd_new_graph(args, watch_after):
         raise SystemExit("--seat, --to and --check do not apply to a graph run: the graph sets who works, "
                          "who starts and what is checked")
     g = load_graph_arg(args.graph)
-    check_models([n for n in g.get("nodes") or [] if isinstance(n, dict) and n.get("type") == "agent"], "agent")
+    notes = check_models([n for n in g.get("nodes") or [] if isinstance(n, dict) and n.get("type") == "agent"], "agent",
+                         quiet=getattr(args, "json", False))
     settings = {"max_turns": args.max_turns} if args.max_turns else {}
     workspace = "." if args.here else args.workspace
     try:
@@ -341,7 +347,7 @@ def cmd_new_graph(args, watch_after):
     except ValueError as e:
         raise SystemExit(f"this graph cannot run: {e}")
     if getattr(args, "json", False):
-        emit(run_info(run_dir))
+        emit(dict(run_info(run_dir), notes=notes))
         return
     print(bold(f"Graph for this run: {g.get('name') or args.graph}"))
     print(graph.describe(g))
@@ -582,7 +588,7 @@ def cmd_new(args, watch_after):
     if getattr(args, "graph", None):
         return cmd_new_graph(args, watch_after)
     team, settings = load_team(args)
-    check_models(team)
+    notes = check_models(team, quiet=getattr(args, "json", False))
     workspace = "." if args.here else args.workspace
     try:
         run_dir = core.create_run(args.goal, team, settings, start=args.to, check=args.check, name=args.name,
@@ -590,7 +596,7 @@ def cmd_new(args, watch_after):
     except ValueError as e:
         raise SystemExit(str(e))
     if getattr(args, "json", False):
-        emit(run_info(run_dir))
+        emit(dict(run_info(run_dir), notes=notes))
         return
     print_team(team, dict(settings, check_command=args.check or settings.get("check_command")), "Team for this run")
     print(f"created {run_dir}")

@@ -328,10 +328,24 @@ async function startCommand(args = {}) {
   if (args.maxTurns) flags.push('--max-turns', String(args.maxTurns));
   flags.push('--', goal); // a goal may start with "-"
   const info = await cli(flags, { json: true });
+  await startUnlessHeld(info);
+  return info.id;
+}
+
+/** Asks before a run with notes (a paid model, for now) starts. Replaceable for the integration tests. */
+let confirmRun = async (notes) => (await vscode.window.showWarningMessage('Legion: start this run?',
+  { modal: true, detail: notes.join('\n\n') }, 'Start')) === 'Start';
+
+/** Starts the new run's watcher, unless the CLI noted something you decline. Nothing is spent before the watcher. */
+async function startUnlessHeld(info) {
   ChatPanel.show(info.path);
+  if (info.notes && info.notes.length && !(await confirmRun(info.notes))) {
+    runsProvider.refresh();
+    vscode.window.showInformationMessage('Legion: the run is created but not started. Resume in its chat panel starts it.');
+    return;
+  }
   await startWatcher(info.path);
   runsProvider.refresh();
-  return info.id;
 }
 
 async function startGraphRun(goal, graph, workspace, maxTurns) {
@@ -341,9 +355,7 @@ async function startGraphRun(goal, graph, workspace, maxTurns) {
   flags.push('--', goal);
   const info = await withProgress('Legion: starting the run (and downloading the agents\' tools, if any)…',
     () => cli(flags, { json: true }));
-  ChatPanel.show(info.path);
-  await startWatcher(info.path);
-  runsProvider.refresh();
+  await startUnlessHeld(info);
   return info.id;
 }
 
@@ -1004,7 +1016,7 @@ function activate(context) {
       { webviewOptions: { retainContextWhenHidden: true } }));
   // For the integration tests.
   return { findCli, cli, watchers, panels, runsProvider, graphEditors, toolOffers,
-    setGitHubSession: (fn) => { githubSession = fn; } };
+    setGitHubSession: (fn) => { githubSession = fn; }, setConfirmRun: (fn) => { const old = confirmRun; confirmRun = fn; return old; } };
 }
 
 function deactivate() {

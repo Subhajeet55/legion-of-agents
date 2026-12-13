@@ -79,6 +79,18 @@ class ModelCheck(TempHome):
         self.assertIn("seat critic: google/gemma-4-26b-a4b-it is paid per use", err)
         self.assertIn("created", out)
 
+    def test_json_returns_the_notes_instead_of_printing_them(self):
+        code, out, err = self.run_cli("new", "goal", "--json", "--seat", "claude@builder",
+                                      "--seat", "critic=openrouter:google/gemma-4-26b-a4b-it@reviewer")
+        self.assertEqual(code, 0)
+        notes = json.loads(out)["notes"]
+        self.assertEqual(len(notes), 1)
+        self.assertIn("seat critic: google/gemma-4-26b-a4b-it is paid per use", notes[0])
+        self.assertNotIn("paid", err)
+        code, out, _ = self.run_cli("new", "goal", "--json", "--seat", "claude@builder",
+                                    "--seat", "critic=openrouter:google/gemma-4-26b-a4b-it:free@reviewer")
+        self.assertEqual(json.loads(out)["notes"], [])
+
     def test_a_graph_agent_is_checked_too(self):
         g = json.loads((Path(core.__file__).parent / "templates" / "review-loop.json").read_text(encoding="utf-8"))
         agent = next(n for n in g["nodes"] if n.get("type") == "agent")
@@ -126,3 +138,14 @@ class TurnCost(TempHome):
         self.assertIn("charged $0.000094 for this turn (google/gemma-4-26b-a4b-it)", said)
         self.assertNotIn("charged", self.turn({"prompt_tokens": 900, "completion_tokens": 100, "cost": 0}, 2))
         self.assertNotIn("charged", self.turn({"prompt_tokens": 900, "completion_tokens": 100}, 3))
+
+
+class CatalogAddress(TempHome):
+    def test_the_list_can_come_from_another_address(self):
+        srv = FakeServer()
+        self.addCleanup(srv.close)
+        srv.queue.append((200, {"data": CATALOG}))
+        with mock.patch.dict(os.environ, {"LEGION_OPENROUTER_API": srv.url + "/api/v1/"}), \
+                mock.patch.dict(providers._OPENROUTER_CACHE, clear=True):
+            self.assertEqual(providers.openrouter_catalog(), CATALOG)
+        self.assertEqual(srv.requests[0]["path"], "/api/v1/models")
