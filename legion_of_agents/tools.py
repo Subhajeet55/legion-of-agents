@@ -132,7 +132,8 @@ def _git(args, cwd=None, timeout=300):
         why = fatal[0] if fatal else lines[-1] if lines else f"git exited with {r.returncode}"
         if re.search(r"Remote branch .* not found", text, re.I):
             why = "that branch or tag does not exist"
-        elif re.search(r"repository .* not found|does not appear to be a git repository|could not read Username|"
+        elif re.search(r"repository .* not found|repository .* does not exist|does not appear to be a git repository|"
+                       r"could not read Username|"
                        r"Authentication failed|terminal prompts disabled|Could not read from remote", text, re.I):
             why = "the repository was not found (only public repositories can be used)"
         raise ToolError(why)
