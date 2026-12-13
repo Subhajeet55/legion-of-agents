@@ -70,18 +70,66 @@ function parseChat(text, defaultTo = null) {
   return msgs;
 }
 
+/** A model as people name it: claude-opus-5-5 is Opus 5.5. Same rules as model_label in providers.py. */
+function modelLabel(model) {
+  const m = String(model || '').trim();
+  const c = /^claude-([a-z]+)-(\d+)-(\d+)(?:-\d{8})?(?:\[[^\]]*\])?$/.exec(m);
+  if (c) return `${c[1][0].toUpperCase()}${c[1].slice(1)} ${c[2]}.${c[3]}`;
+  return ['opus', 'sonnet', 'haiku', 'fable'].includes(m) ? m[0].toUpperCase() + m.slice(1) : m;
+}
+
+/** The model each provider uses for a seat with no model set: its CLI's settings, else the model Legion saw it use
+ *  last (~/.legion/models.json). Same order as default_model in providers.py. */
+function knownDefaults(env = process.env, home = os.homedir()) {
+  const out = Object.assign({}, readJson(path.join(legionHome(env), 'models.json')) || {});
+  try {
+    const toml = fs.readFileSync(path.join(env.CODEX_HOME || path.join(home, '.codex'), 'config.toml'), 'utf8');
+    const m = /^\s*model\s*=\s*"([^"]+)"/m.exec(toml.split(/^\s*\[/m)[0]);
+    if (m) out.codex = m[1];
+  } catch (e) {
+    // no codex settings
+  }
+  const claude = env.ANTHROPIC_MODEL || (readJson(path.join(home, '.claude', 'settings.json')) || {}).model;
+  if (typeof claude === 'string' && claude) out.claude = claude;
+  return out;
+}
+
+/** What to show for a seat's model, and where it comes from. */
+function seatModelText(s) {
+  if (s.used) return { text: modelLabel(s.used), why: `${s.used}: the model its last turn used` };
+  if (s.model) return { text: modelLabel(s.model), why: `${s.model}: set for this agent` };
+  if (s.default) return { text: modelLabel(s.default), why: `${s.default}: ${s.provider}'s default` };
+  return { text: 'default model', why: `${s.provider}'s own default, not known until its first turn` };
+}
+
+/** Each seat with the model it used last in this run (`used`), or else its provider's default (`default`),
+ *  and the text to show for it (`modelText`, `modelWhy`). */
+function seatModels(team, messages, defaults = {}) {
+  const used = {};
+  for (const m of messages) if (m.model) used[m.from] = String(m.model);
+  return team.map((s) => {
+    const seat = Object.assign({}, s);
+    if (used[s.name]) seat.used = used[s.name];
+    else if (!s.model && defaults[s.provider]) seat.default = defaults[s.provider];
+    const shown = seatModelText(seat);
+    return Object.assign(seat, { modelText: shown.text, modelWhy: shown.why });
+  });
+}
+
 /** Everything the extension shows about one run. */
-function readRun(runPath) {
+function readRun(runPath, defaults = knownDefaults()) {
   const meta = readJson(path.join(runPath, 'run.json')) || {};
   const state = Object.assign({ turns: 0, finished: false }, readJson(path.join(runPath, 'state.json')) || {});
-  const team = Array.isArray(meta.team) ? meta.team : [];
   let text = '';
   try {
     text = fs.readFileSync(path.join(runPath, 'chat.jsonl'), 'utf8');
   } catch (e) {
     // a run being created
   }
-  const messages = parseChat(text, team.length ? team[0].name : null);
+  const seats = Array.isArray(meta.team) ? meta.team : [];
+  const messages = parseChat(text, seats.length ? seats[0].name : null);
+  for (const m of messages) if (m.model) m.modelText = modelLabel(m.model);
+  const team = seatModels(seats, messages, defaults);
   return {
     id: path.basename(runPath),
     path: runPath,
@@ -104,7 +152,7 @@ function readRun(runPath) {
 }
 
 /** Runs, newest first. */
-function listRuns(dir = runsDir(), limit = 50) {
+function listRuns(dir = runsDir(), limit = 50, defaults = knownDefaults()) {
   let names;
   try {
     names = fs.readdirSync(dir);
@@ -116,7 +164,7 @@ function listRuns(dir = runsDir(), limit = 50) {
     .sort()
     .reverse()
     .slice(0, limit)
-    .map((n) => readRun(path.join(dir, n)));
+    .map((n) => readRun(path.join(dir, n), defaults));
 }
 
 /** What a run is doing now, for the sidebar and the chat header. */
@@ -269,6 +317,7 @@ function isGistLink(text) {
 
 module.exports = {
   HUMAN, legionHome, runsDir, cliCandidates, readJson, parseChat, readRun, listRuns, runState, seatSpec,
+  modelLabel, knownDefaults, seatModels, seatModelText,
   defaultRoles, uniqueName, seatNameError, suggestProvider, shorten, toTerminal, isInside, dirSize, humanSize,
   isKeyName, isGistLink, unansweredMessage, knowledgePath,
 };

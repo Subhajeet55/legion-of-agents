@@ -934,6 +934,7 @@ class GraphRun:
                     lines, bad = core.asked_commands(parsed)
                     reply.update({"ask": lines} if lines else {})
                     reply["content"] += core.ask_note(bad)
+                reply["model"] = ctx.get("model_used") or seat.get("model")
                 return reply, total
         raise TurnError(f"{error} (twice)" if refused else f"its reply was malformed twice: {error}")
 
@@ -970,16 +971,19 @@ class GraphRun:
             self.note(HUMAN, "stuck", f"{act['node']} failed: {e}\nSend it a message to try again.", branch=branch,
                       node=act["node"])
             return
+        model = {"model": reply["model"]} if reply.get("model") else {}
+        if reply.get("model") and not node.get("model"):  # what its CLI chose: shown as that provider's default
+            providers.remember_model(providers.canonical(node.get("provider")), reply["model"])
         if reply.get("ask"):  # it needs commands run first: run if you allowed them for this run, or ask you
             approved = self.state.setdefault("approved", {}).get(act["node"], [])
             if all(line in approved for line in reply["ask"]):
-                rec = self.chat.append(act["node"], SYSTEM, "continue", reply["content"], ask=reply["ask"], branch=branch)
+                rec = self.chat.append(act["node"], SYSTEM, "continue", reply["content"], ask=reply["ask"], branch=branch, **model)
                 say_line(f"#{rec['id']} {act['node']} asks to run {'; '.join(reply['ask'])}; you allowed that for this run")
                 run = self.activation(act["node"], [rec["id"]], act["path"], act.get("sender"))
                 run["run"] = reply["ask"]
                 self.state["queue"].append(run)
                 return
-            rec = self.chat.append(act["node"], HUMAN, "stuck", reply["content"], ask=reply["ask"], branch=branch)
+            rec = self.chat.append(act["node"], HUMAN, "stuck", reply["content"], ask=reply["ask"], branch=branch, **model)
             self.state["waiting"].append({"kind": "stuck", "node": act["node"], "path": act["path"],
                                           "sender": act.get("sender"), "ask": reply["ask"], "msg": rec["id"]})
             say_line(f"#{rec['id']} {act['node']} asks you to run: {'; '.join(reply['ask'])}  "
@@ -988,13 +992,15 @@ class GraphRun:
         if reply["status"] == "stuck":
             self.state["waiting"].append({"kind": "stuck", "node": act["node"], "path": act["path"],
                                           "sender": act.get("sender")})
-            rec = self.chat.append(act["node"], HUMAN, "stuck", reply["content"], branch=branch)
+            rec = self.chat.append(act["node"], HUMAN, "stuck", reply["content"], branch=branch, **model)
             say_line(f"#{rec['id']} {act['node']} -> human [stuck]  {one_line(reply['content'])}")
             return
         targets = destinations(self.graph, act["node"], act.get("sender"), reply["outcome"])
-        rec = self.chat.append(act["node"], targets, "continue", reply["content"], outcome=reply["outcome"], branch=branch)
+        rec = self.chat.append(act["node"], targets, "continue", reply["content"], outcome=reply["outcome"], branch=branch,
+                               **model)
         label = f" [{reply['outcome']}]" if reply["outcome"] else ""
-        say_line(f"#{rec['id']} {act['node']}{label} -> {', '.join(targets) or 'nobody'} {secs:.0f}s  {one_line(reply['content'])}")
+        used = f" ({providers.model_label(reply['model'])})" if reply.get("model") else ""
+        say_line(f"#{rec['id']} {act['node']}{label} -> {', '.join(targets) or 'nobody'} {secs:.0f}s{used}  {one_line(reply['content'])}")
         self.route(rec["id"], targets, act["path"], act["node"])
 
     # ---- the loop

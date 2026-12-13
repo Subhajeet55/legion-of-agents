@@ -19,7 +19,7 @@ from pathlib import Path
 
 from . import keystore
 
-from .util import TurnError, one_line, say_line, tail
+from .util import TurnError, home, one_line, read_json, say_line, tail, write_atomic
 
 # ---------------------------------------------------------------- the registry
 
@@ -109,6 +109,67 @@ def resolve(seat):
             merged[k] = v
     merged["kind"], merged["provider"] = PROVIDERS[key]["kind"], key
     return merged
+
+
+# ---------------------------------------------------------------- which model a seat uses
+
+CLAUDE_ID_RE = re.compile(r"^claude-([a-z]+)-(\d+)-(\d+)(?:-\d{8})?(?:\[[^\]]*\])?$")
+
+
+def model_label(model):
+    """A model as people name it: claude-opus-5-5 is Opus 5.5. Other providers' names stay as they give them."""
+    model = str(model or "").strip()
+    m = CLAUDE_ID_RE.match(model)
+    if m:
+        return f"{m.group(1).capitalize()} {m.group(2)}.{m.group(3)}"
+    return model.capitalize() if model in ("opus", "sonnet", "haiku", "fable") else model
+
+
+def configured_model(provider):
+    """The default model a CLI's own settings name, if they name one."""
+    try:
+        if provider == "codex":
+            folder = os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex")
+            top = re.split(r"(?m)^\s*\[", Path(folder, "config.toml").read_text(encoding="utf-8"), maxsplit=1)[0]
+            m = re.search(r'(?m)^\s*model\s*=\s*"([^"]+)"', top)
+            return m.group(1) if m else None
+        if provider == "claude":
+            if os.environ.get("ANTHROPIC_MODEL"):
+                return os.environ["ANTHROPIC_MODEL"]
+            cfg = json.loads(Path(os.path.expanduser("~/.claude/settings.json")).read_text(encoding="utf-8"))
+            return cfg.get("model") if isinstance(cfg, dict) and isinstance(cfg.get("model"), str) else None
+    except (OSError, ValueError):
+        return None
+    return None
+
+
+def models_file():
+    return home() / "models.json"
+
+
+def remember_model(provider, model):
+    """The model a provider's CLI chose for a seat with no model set: shown as its default until it changes."""
+    if not model:
+        return
+    seen = read_json(models_file(), {}) or {}
+    if seen.get(provider) != model:
+        seen[provider] = model
+        write_atomic(models_file(), json.dumps(seen, indent=2))
+
+
+def default_model(provider):
+    """(model, where that comes from) for a seat with no model set: its CLI's settings, else what it used last."""
+    model = configured_model(provider)
+    if model:
+        return model, "its settings"
+    seen = (read_json(models_file(), {}) or {}).get(provider)
+    return (seen, "its last turn") if seen else (None, None)
+
+
+def used_model(ctx, model):
+    """An adapter tells the run which model answered."""
+    if model:
+        ctx["model_used"] = str(model)
 
 
 # ---------------------------------------------------------------- running things
@@ -274,6 +335,9 @@ def call_claude(seat, prompt, ctx):
         raise TurnError(f"claude printed no JSON (exit {rc}): {tail(out + err, 600)}")
     if data.get("is_error"):
         raise TurnError(f"claude: {data.get('result') or data.get('subtype')}")
+    usage = data.get("modelUsage") if isinstance(data.get("modelUsage"), dict) else {}
+    if usage:  # the model that wrote the most, not a small helper model it used on the side
+        used_model(ctx, max(usage, key=lambda k: ((usage[k] or {}).get("outputTokens") or 0)))
     denied = data.get("permission_denials") or []
     if denied:  # not fatal, but a sign that allowed_tools is missing something
         said = [str((d.get("tool_input") or {}).get("command") or d.get("tool_name")) for d in denied]
@@ -305,6 +369,8 @@ def call_codex(seat, prompt, ctx):
     rc, out, err, secs = run_process(cmd, prompt, ctx["workspace"], ctx["timeout"], agent_env(seat, "codex"))
     raw = f"command: {subprocess.list2cmdline(cmd)}\n\n{out}\n--- stderr ---\n{err}"
     text = last_file.read_text(encoding="utf-8") if last_file.exists() else out
+    header = re.search(r"(?m)^model:\s*(\S+)", err + "\n" + out)  # codex prints its settings before it starts
+    used_model(ctx, header.group(1) if header else seat.get("model"))
     if not text.strip():
         raise TurnError(f"codex gave no final message (exit {rc}): {tail(err, 600)}")
     return text, raw, secs
@@ -386,9 +452,24 @@ def call_antigravity(seat, prompt, ctx):
         cmd += ["--settings", json.dumps(settings)]  # this session only, never saved
     for d in ctx.get("extra_dirs") or []:
         cmd += ["--add-dir", d]
+    # agy names the model it chose only in its log. The log also names the account, so it goes to a temporary
+    # file that is deleted here, never into the run folder (which sits in your project).
+    fd, log_name = tempfile.mkstemp(prefix="legion-agy-", suffix=".log")
+    os.close(fd)
+    log_file = Path(log_name)
+    cmd += ["--log-file", str(log_file)]
     cmd += seat.get("extra_args") or []
     message = json.dumps({"event": "user", "message": {"content": prompt}}, ensure_ascii=False) + "\n"
-    rc, out, err, secs = run_process(cmd, message, ctx["workspace"], ctx["timeout"], agent_env(seat, "antigravity"))
+    try:
+        rc, out, err, secs = run_process(cmd, message, ctx["workspace"], ctx["timeout"], agent_env(seat, "antigravity"))
+        chosen = re.findall(r'selected model override to backend: label="([^"]+)"',
+                            log_file.read_text(encoding="utf-8", errors="replace"))
+    finally:
+        try:
+            log_file.unlink(missing_ok=True)
+        except OSError:  # agy still holds it after a timeout; the system's temp cleanup takes it later
+            pass
+    used_model(ctx, chosen[-1] if chosen else seat.get("model"))
     raw = f"command: {subprocess.list2cmdline(cmd)}\n\n{out}\n--- stderr ---\n{err}"
     result, refused = None, []
     for line in out.splitlines():
@@ -478,6 +559,10 @@ def call_copilot(seat, prompt, ctx):
         kind, data = str(event.get("type") or ""), event.get("data") or {}
         if not kind.endswith("_delta"):  # the streamed pieces repeat what the whole messages say
             kept.append(line)
+        if data.get("model") and kind in ("assistant.message", "model.call_start"):
+            used_model(ctx, data["model"])
+        elif kind == "session.auto_mode_resolved" and data.get("chosenModel"):
+            used_model(ctx, data["chosenModel"])
         if kind == "assistant.message" and str(data.get("content") or "").strip():
             last = data["content"]
             if data.get("phase") == "final_answer":
@@ -520,6 +605,7 @@ def call_ollama(seat, prompt, ctx):
             body[key] = seat[key]
     data, secs = http_json(host + "/api/chat", body, {}, ctx["timeout"], "ollama", local=is_local(host))
     message = data.get("message") or {}
+    used_model(ctx, data.get("model") or seat["model"])
     return message.get("content", ""), json.dumps(data, ensure_ascii=False, indent=1), secs
 
 
@@ -557,6 +643,7 @@ def call_openai(seat, prompt, ctx):
     cost = (data.get("usage") or {}).get("cost")  # OpenRouter reports what each call cost
     if isinstance(cost, (int, float)) and cost > 0:
         say_line(f"note: {who} charged ${cost:.6f} for this turn ({data.get('model') or seat['model']})")
+    used_model(ctx, data.get("model") or seat["model"])
     choices = data.get("choices") or []
     if not choices:
         raise TurnError(f"{who} returned no answer: {tail(json.dumps(data), 400)}")

@@ -70,9 +70,10 @@
         ? h('button', { class: 'secondary', title: 'The GitHub tools downloaded for this run. You are asked first.',
           onclick: () => vscode.postMessage({ type: 'deleteTools' }) }, `Delete tools (${data.toolsText})`) : null);
     const seats = h('div', { class: 'seats' }, run.team.map((s) =>
-      h('span', { class: 'seat', color: seatColor(s.name), title: `${s.provider}${s.model ? ', ' + s.model : ''}` },
+      h('span', { class: 'seat', color: seatColor(s.name), title: `${s.provider}, ${s.modelWhy || s.model || 'its default model'}` },
         h('span', { class: 'swatch' }), h('b', { text: s.name }),
-        h('span', { class: 'muted', text: ` ${s.model || s.provider} · ${roleTitle(s.role)}` }))));
+        h('span', { class: 'muted' }, `${s.provider} · `,
+          h('span', { class: 'model', text: s.modelText || s.model || 'default model' }), ` · ${roleTitle(s.role)}`))));
     return h('header', {},
       h('div', { class: 'top' }, h('h1', { text: run.goal, title: run.goal }), badge),
       seats,
@@ -158,6 +159,7 @@
     return h('article', { class: `msg ${kind} status-${m.status}${m.invalid ? ' invalid' : ''}`, color: seatColor(m.from) },
       h('div', { class: 'head' },
         h('span', { class: 'who', text: who }),
+        m.model ? h('span', { class: 'model muted', title: `Written by ${m.model}`, text: m.modelText || m.model }) : null,
         h('span', { class: 'arrow', text: '→' }),
         h('span', { class: 'to', text: Array.isArray(m.to) ? (m.to.join(', ') || 'nobody') : (m.to || '?') }),
         m.outcome ? h('span', { class: 'pill outcome', text: m.outcome }) : null,

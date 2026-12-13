@@ -57,6 +57,45 @@ test('readRun, listRuns and runState read a run folder', () => {
   assert.strictEqual(lib.listRuns(runs, 1).length, 1);
 });
 
+test('each seat shows the model it used, else the one set for it, else its provider\'s default', () => {
+  for (const [id, label] of [['claude-opus-5-5', 'Opus 5.5'], ['claude-sonnet-5-5-20261001', 'Sonnet 5.5'],
+    ['claude-haiku-5-5[1m]', 'Haiku 5.5'], ['opus', 'Opus'], ['gpt-6.2-sol', 'gpt-6.2-sol'], [null, '']]) {
+    assert.strictEqual(lib.modelLabel(id), label);
+  }
+  // Defaults: a CLI's settings win over the model Legion saw it use last (as in providers.py).
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-'));
+  const legion = path.join(home, '.legion');
+  fs.mkdirSync(path.join(home, '.codex'));
+  fs.mkdirSync(legion);
+  fs.writeFileSync(path.join(legion, 'models.json'), JSON.stringify({ codex: 'gpt-6.2-astra', gemini: 'Gemini 4 Hydrogen (High)' }));
+  const env = { LEGION_HOME: legion };
+  assert.deepStrictEqual(lib.knownDefaults(env, home), { codex: 'gpt-6.2-astra', gemini: 'Gemini 4 Hydrogen (High)' });
+  fs.writeFileSync(path.join(home, '.codex', 'config.toml'), 'model = "gpt-6.2-sol"\n\n[profiles.fast]\nmodel = "gpt-6-luna"\n');
+  const defaults = lib.knownDefaults(Object.assign({ ANTHROPIC_MODEL: 'claude-sonnet-5-5' }, env), home);
+  assert.deepStrictEqual(defaults, { codex: 'gpt-6.2-sol', gemini: 'Gemini 4 Hydrogen (High)', claude: 'claude-sonnet-5-5' });
+
+  const team = [{ name: 'lead', provider: 'claude' }, { name: 'tester', provider: 'codex' },
+    { name: 'critic', provider: 'openrouter', model: 'openrouter/auto' }, { name: 'helper', provider: 'copilot' }];
+  const messages = [{ from: 'human', content: 'goal' }, { from: 'lead', model: 'claude-opus-5-5' },
+    { from: 'critic', model: 'vendor/picked' }];
+  const seats = lib.seatModels(team, messages, defaults);
+  assert.deepStrictEqual(seats.map((s) => [s.name, s.modelText]),
+    [['lead', 'Opus 5.5'], ['tester', 'gpt-6.2-sol'], ['critic', 'vendor/picked'], ['helper', 'default model']]);
+  assert.match(seats[0].modelWhy, /^claude-opus-5-5: the model its last turn used/);
+  assert.match(seats[1].modelWhy, /codex's default/);
+  assert.strictEqual(team[0].used, undefined); // the run's own team is left as it was
+
+  // readRun puts the same on the run it reads, and a label on each message that names its model.
+  const dir = path.join(legion, 'runs', '20261213-100000-x');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'run.json'), JSON.stringify({ goal: 'x', team }));
+  fs.writeFileSync(path.join(dir, 'chat.jsonl'), messages.map((m) => JSON.stringify(m)).join('\n') + '\n');
+  const run = lib.readRun(dir, defaults);
+  assert.strictEqual(run.team[0].modelText, 'Opus 5.5');
+  assert.strictEqual(run.messages[1].modelText, 'Opus 5.5');
+  assert.strictEqual(run.messages[0].modelText, undefined);
+});
+
 test('seatSpec builds what the CLI parses', () => {
   assert.strictEqual(lib.seatSpec({ provider: 'claude' }), 'claude');
   assert.strictEqual(lib.seatSpec({ provider: 'claude', model: 'opus', role: 'builder' }), 'claude:opus@builder');
