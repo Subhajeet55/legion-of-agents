@@ -28,8 +28,8 @@ GIST_RE = re.compile(r"^(?:https?://)?(?:gist\.github\.com|gist\.githubuserconte
 TOKEN_PAGE = keystore.KNOWN["github"]["url"]
 # Seat settings that change which program runs, what it may do, or where requests and keys are sent. A graph
 # opened from someone else loses them unless the user asks to keep them (after seeing them).
-RISKY_KEYS = ("exe", "extra_args", "permission_mode", "allowed_tools", "disallowed_tools", "sandbox", "mode",
-              "settings", "host", "base_url", "headers", "api_key_env", "key", "extra_body")
+RISKY_KEYS = ("exe", "extra_args", "permission_mode", "allowed_tools", "disallowed_tools", "lean", "builtin_tools",
+              "sandbox", "mode", "settings", "host", "base_url", "headers", "api_key_env", "key", "extra_body")
 
 
 OUTSIDE_RE = re.compile(r"^(?:[A-Za-z]:|[\\/]|~)|(?:^|[\\/])\.\.(?:[\\/]|$)")

@@ -29,7 +29,7 @@ PROVIDERS = {
         "kind": "claude",
         "defaults": {"exe": ["claude"], "permission_mode": "acceptEdits",
                      "allowed_tools": ["Bash(python:*)", "Bash(py:*)", "Bash(pytest:*)", "Bash(node:*)"],
-                     "disallowed_tools": ["PowerShell"], "extra_args": []},
+                     "disallowed_tools": ["PowerShell"], "effort": None, "extra_args": []},
         "setup": "Install Claude Code (npm install -g @anthropic-ai/claude-code; needs a paid Claude plan), then run: claude auth login",
     },
     "codex": {
@@ -310,6 +310,47 @@ def is_local(url):
 # Each takes (seat, prompt, ctx) and returns (reply object or text, raw output for the log, seconds).
 # ctx: workspace, turn_dir, tag, schema, timeout.
 
+# A Claude seat is a coding agent with nobody watching, so by default it starts lean: only the built-in tools that
+# work needs, none of your own Claude Code setup (MCP servers, skills), and the per-machine parts of the system prompt
+# moved into the first message. Every turn is a new Claude Code session; lean, its prompt prefix is the same each
+# time, so the API reads it from the prompt cache instead of writing it again. Measured on Opus 5.5: a repeat call
+# wrote 549 tokens to the cache instead of 17,947, and cost $0.007 instead of $0.15 at API prices.
+LEAN_CLAUDE_TOOLS = ["Read", "Edit", "Write", "Glob", "Grep", "Bash"]
+LEAN_CLAUDE_FLAGS = ["--strict-mcp-config", "--disable-slash-commands", "--exclude-dynamic-system-prompt-sections"]
+_cli_flags = {}
+
+
+def cli_flags(exe):
+    """The options a CLI's --help lists (asked once per program), so an older version never gets one it lacks."""
+    if exe not in _cli_flags:
+        try:
+            p = subprocess.run([exe, "--help"], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                               timeout=60, env=clean_env())
+            _cli_flags[exe] = set(re.findall(r"(?<![\w-])--[a-z][a-z-]*", p.stdout + p.stderr))
+        except (OSError, subprocess.SubprocessError):
+            _cli_flags[exe] = set()
+    return _cli_flags[exe]
+
+
+def claude_lean_args(seat, flags):
+    """The options that keep a Claude seat lean (see LEAN_CLAUDE_TOOLS), as far as this CLI version has them."""
+    allowed = [str(t) for t in seat.get("allowed_tools") or []]
+    lean = seat.get("lean", True)
+    args = []
+    if lean:  # a seat that allows an MCP tool keeps your MCP servers
+        wanted = LEAN_CLAUDE_FLAGS[1:] if any(t.startswith("mcp__") for t in allowed) else LEAN_CLAUDE_FLAGS
+        args += [f for f in wanted if f in flags]
+    builtin = seat.get("builtin_tools")
+    if builtin is None and lean:  # the lean set, plus any built-in tool the seat's permission rules name
+        names = [re.match(r"[A-Za-z]+", t).group(0) for t in allowed if re.match(r"[A-Za-z]+", t) and not t.startswith("mcp__")]
+        builtin = list(dict.fromkeys(LEAN_CLAUDE_TOOLS + names))
+    if builtin and "--tools" in flags:
+        args += ["--tools", builtin if isinstance(builtin, str) else ",".join(builtin)]
+    if seat.get("effort") and "--effort" in flags:
+        args += ["--effort", seat["effort"]]
+    return args
+
+
 def call_claude(seat, prompt, ctx):
     exe = resolve_exe(seat.get("exe"))
     if not exe:
@@ -317,6 +358,7 @@ def call_claude(seat, prompt, ctx):
     cmd = [exe, "-p", "--output-format", "json",
            "--json-schema", json.dumps(ctx["schema"], separators=(",", ":")),
            "--permission-mode", seat.get("permission_mode", "acceptEdits")]
+    cmd += claude_lean_args(seat, cli_flags(exe))
     if ctx.get("extra_dirs"):
         cmd += ["--add-dir", *ctx["extra_dirs"]]  # variadic: ends at the next option
     if seat.get("model"):
