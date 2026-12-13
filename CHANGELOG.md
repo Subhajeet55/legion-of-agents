@@ -4,8 +4,8 @@
 
 The first version, under the name Legion of Agents (it was called orchestra while it was being built).
 
-- Teams of seats: Claude, Codex and Gemini through their own command-line tools and subscriptions, and open models through OpenRouter, Ollama or any OpenAI-compatible API.
-- Graphs: agents, checks, choices and outputs, with parallel branches in their own copies of the folder.
+- Teams of seats: Claude, Codex, Gemini and GitHub Copilot through their own command-line tools and subscriptions, and open models through OpenRouter, Ollama or any OpenAI-compatible API.
+- Graphs: agents, checks, choices and outputs. An agent with several arrows picks one each time, and an agent with no arrow out reports back to the one that gave it work, so a lead can run a team (the `lead-and-team` template). Agents set to send to all work in parallel branches, in their own copies of the folder.
 - Tools from GitHub for each agent, downloaded into the run and deleted after asking.
 - Signing in with a subscription or an API key per seat; keys kept in the system's password store.
 - Sharing graphs as GitHub gists.

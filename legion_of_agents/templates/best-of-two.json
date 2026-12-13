@@ -20,6 +20,7 @@
       "model": null,
       "task": "Planner: turn the goal into a short numbered plan, with a concrete way to check each step. Do not write the code.",
       "context": "inputs",
+      "sends": "all",
       "x": 260,
       "y": 200
     },

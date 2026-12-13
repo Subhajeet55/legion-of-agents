@@ -1,0 +1,71 @@
+{
+  "legion_graph": 1,
+  "name": "Lead and team",
+  "description": "A lead hands out tasks one at a time to a builder and a tester, reads their reports, and decides what comes next, like a small dev team. The lead ends the run when the work is built and tested.",
+  "settings": {
+    "max_turns": 30
+  },
+  "nodes": [
+    {
+      "id": "human",
+      "type": "human",
+      "x": 40,
+      "y": 220
+    },
+    {
+      "id": "lead",
+      "type": "agent",
+      "provider": "claude",
+      "model": null,
+      "task": "Lead: you run the team and do not write the code yourself. Break the goal into small tasks and hand out one at a time: building to builder, testing to tester. Read each report and decide the next step: more building, a fix for what the tester found, or another test. When the work is built and tested, send it to output with a short summary of what was made and how it was checked.",
+      "context": "inputs",
+      "sends": "one",
+      "x": 280,
+      "y": 220
+    },
+    {
+      "id": "builder",
+      "type": "agent",
+      "provider": "codex",
+      "model": null,
+      "task": "Builder: do the task the lead gives you, in the folder, and only that task. Report what you changed, which files, and how you checked it.",
+      "context": "inputs",
+      "x": 560,
+      "y": 90
+    },
+    {
+      "id": "tester",
+      "type": "agent",
+      "provider": "gemini",
+      "model": null,
+      "task": "Tester: test what the lead asks you to. Run the existing tests, add tests where they are missing, and try the code by hand. Report what passed and what failed, with file names and line numbers. Do not fix the code yourself.",
+      "context": "inputs",
+      "x": 560,
+      "y": 350
+    },
+    {
+      "id": "output",
+      "type": "output",
+      "x": 840,
+      "y": 220
+    }
+  ],
+  "edges": [
+    {
+      "from": "human",
+      "to": "lead"
+    },
+    {
+      "from": "lead",
+      "to": "builder"
+    },
+    {
+      "from": "lead",
+      "to": "tester"
+    },
+    {
+      "from": "lead",
+      "to": "output"
+    }
+  ]
+}

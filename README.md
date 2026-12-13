@@ -98,8 +98,9 @@ A graph has five kinds of node:
 
 Arrows decide where work goes:
 
-- **An arrow without a label always fires.** When a node has two or more of them, the targets work **in parallel**, each in **its own copy of the folder**, so they cannot overwrite each other's files. When the branches reach a choose or output node, the run waits, shows you each branch's result, and you keep one (`legion choose N`, or the buttons in the VS Code chat panel). The kept branch's files are written into the real folder, and the others stay in the run's `branches/` folder for you to compare.
-- **Arrows with labels are a choice.** The agent picks one label in its reply, and only the arrows with that label fire. A reviewer with `approved` and `changes needed` arrows makes a review loop.
+- **An agent with several arrows picks one each time**, like a lead handing out tasks. Its reply names the choice, and only that arrow fires. A labeled arrow's choice is called by its label: a reviewer with `approved` and `changes needed` arrows makes a review loop. An unlabeled arrow's choice is called by the node it points to.
+- **An agent with no arrow out reports back** to the agent that gave it the work. So a lead with arrows to a builder, a tester and the output hands out one task at a time, reads each report, and decides what comes next; that is the `lead-and-team` template. When a worker gets stuck and you answer it, its result still goes back to the lead.
+- **To run agents in parallel**, set the agent's `"sends": "all"` (in VS Code: **Hands its result to: All of them at once**). Its unlabeled arrows then all fire, and the targets work **in parallel**, each in **its own copy of the folder**, so they cannot overwrite each other's files. When the branches reach a choose or output node, the run waits, shows you each branch's result, and you keep one (`legion choose N`, or the buttons in the VS Code chat panel). The kept branch's files are written into the real folder, and the others stay in the run's `branches/` folder for you to compare. Two or more arrows from the human node always start in parallel.
 
 A small graph file:
 

@@ -95,8 +95,27 @@
     return graph.edges.filter((e) => e.from === id);
   }
 
+  /** Unlabeled arrows that fire together, in parallel: from the human and choose nodes, and from an agent set to
+   *  send to all. An agent otherwise picks one of its arrows each time. */
   function parallelCount(id) {
+    const n = node(id);
+    if (!n || (n.type === 'agent' && n.sends !== 'all')) return 0;
     return outs(id).filter((e) => !e.label).length;
+  }
+
+  /** How many choices an agent that picks has: one for each label and for each unlabeled arrow. */
+  function choiceCount(id) {
+    const n = node(id);
+    if (!n || n.type !== 'agent') return 0;
+    const names = new Set(outs(id).filter((e) => e.label || n.sends !== 'all').map((e) => e.label || `node ${e.to}`));
+    return names.size;
+  }
+
+  /** The agents a node with no arrow out reports back to: those that give it work. */
+  function givers(id) {
+    const n = node(id);
+    if (!n || n.type !== 'agent' || outs(id).length) return [];
+    return graph.edges.filter((e) => e.to === id && node(e.from) && node(e.from).type === 'agent').map((e) => e.from);
   }
 
   function edgeOf(sel) {
@@ -267,9 +286,12 @@
     graph.edges.push(e);
     selected = { kind: 'edge', from, to };
     remember();
-    say(a.type === 'agent' && parallelCount(from) > 1
-      ? `${from} now sends to ${parallelCount(from)} nodes at once: they work in parallel, each in its own copy of the folder.`
-      : '');
+    if (a.type === 'agent' && parallelCount(from) > 1) {
+      say(`${from} now sends to ${parallelCount(from)} nodes at once: they work in parallel, each in its own copy of the folder.`);
+    } else if (a.type === 'agent' && choiceCount(from) > 1) {
+      say(`${from} now hands its result to one of ${choiceCount(from)} nodes and decides which each time, like a lead. `
+        + 'An agent with no arrow out reports back to it. To send to all of them at once instead, change "Hands its result to".');
+    } else say('');
     commit();
     renderAll();
   }
@@ -362,7 +384,7 @@
     const cls = ['edge'];
     if (a.type === 'check') cls.push(e.label === 'fail' ? 'fail' : 'pass');
     else if (!e.label && parallelCount(e.from) > 1) cls.push('parallel');
-    if (e.label && a.type !== 'check') cls.push('labeled');
+    if (a.type !== 'check' && (e.label || (!parallelCount(e.from) && choiceCount(e.from) > 1))) cls.push('labeled');
     const sel = edgeOf(selected);
     if (sel === e) cls.push('selected');
     return cls.join(' ');
@@ -431,6 +453,8 @@
     else if (n.type === 'choose') sub = 'You keep the best result';
     else if (n.type === 'output') sub = 'End of the run';
     const par = n.type !== 'check' && parallelCount(n.id) > 1;
+    const picks = !par && choiceCount(n.id) > 1;
+    const back = givers(n.id);
     const el = h('div', {
       class: `node type-${n.type}${isSel ? ' selected' : ''}${n.type === 'agent' && !n.task ? ' incomplete' : ''}`,
       style: { left: `${n.x}px`, top: `${n.y}px`, width: `${w}px`, height: `${hh}px` },
@@ -441,8 +465,12 @@
       h('span', { class: 'kind', text: TYPE_TEXT[n.type] || n.type }),
       h('b', { class: 'name', text: n.type === 'human' ? '' : n.id }),
       par ? h('span', { class: 'par', title: 'Its result goes to several nodes at once; each works in its own copy of the folder',
-        text: `⑂ ${parallelCount(n.id)} in parallel` }) : null),
-    h('div', { class: 'node-sub', text: sub }),
+        text: `⑂ ${parallelCount(n.id)} in parallel` }) : null,
+      picks ? h('span', { class: 'par picks', title: 'It decides which one gets its result each time',
+        text: `◇ picks 1 of ${choiceCount(n.id)}` }) : null,
+      null),
+    h('div', { class: 'node-sub' }, sub, back.length ? h('span', { class: 'back',
+      title: `No arrow out: its result goes back to ${back.join(' or ')}, whichever gave it the work`, text: ' · ↩ reports back' }) : null),
     body,
     n.type !== 'output' ? h('div', { class: 'port', title: 'Drag from here to another node to connect them',
       onmousedown: (ev) => startConnect(ev, n) }) : null);
@@ -574,8 +602,9 @@
       h('h2', { text: 'How it works' }),
       h('ul', { class: 'howto' },
         h('li', { text: 'Add agents and give each one task. Drag from the dot on a node\'s right edge to another node to connect them.' }),
-        h('li', { text: 'An arrow without a label always fires. Two or more of them from one node run in parallel, each in its own copy of the folder; a Choose node lets you keep the best result.' }),
-        h('li', { text: 'Arrows with labels are a choice: the agent picks one label (for example approved or changes needed). That is how review loops work.' }),
+        h('li', { text: 'An agent with several arrows hands its result to one of them and decides which each time, like a lead handing out tasks. An agent with no arrow out reports back to the agent that gave it the work.' }),
+        h('li', { text: 'Labels on arrows name the choices (for example approved or changes needed). That is how review loops work.' }),
+        h('li', { text: 'To run several agents at once instead, set the agent\'s "Hands its result to" to all of them: each works in its own copy of the folder, and a Choose node lets you keep the best result. Two or more arrows from the human node always start in parallel.' }),
         h('li', { text: 'A Check runs a command, such as your tests, and follows its pass or fail arrow.' })),
     ];
   }
@@ -669,9 +698,25 @@
     }
     const arrows = outs(n.id);
     if (arrows.length) {
+      if (n.type === 'agent' && arrows.length > 1) {
+        const sendsBox = h('select', { id: 'f-sends', onchange: (ev) => {
+          if (ev.target.value === 'all') n.sends = 'all'; else delete n.sends;
+          commit();
+          renderAll();
+        } },
+        h('option', { value: 'one', selected: n.sends !== 'all', text: 'One of them: it decides each time' }),
+        h('option', { value: 'all', selected: n.sends === 'all', text: 'All of them at once, in parallel' }));
+        parts.push(field('Hands its result to', sendsBox, n.sends === 'all'
+          ? 'Each one works in its own copy of the folder; a Choose or Output node lets you keep one result. Labeled arrows are still a choice.'
+          : 'Like a lead handing out tasks: it picks who goes next. An agent with no arrow out reports back to it, so it can decide the next step.'));
+      }
+      const par = parallelCount(n.id) > 1;
+      const picks = choiceCount(n.id) > 1;
       parts.push(h('h3', { text: 'Sends to' }), h('ul', { class: 'arrows' }, arrows.map((e) =>
         h('li', {}, h('a', { href: '#', text: e.to, onclick: (ev) => { ev.preventDefault(); selected = { kind: 'edge', from: e.from, to: e.to }; remember(); renderAll(); } }),
-          e.label ? h('span', { class: 'muted', text: ` when "${e.label}"` }) : h('span', { class: 'muted', text: arrows.filter((x) => !x.label).length > 1 ? ' (in parallel)' : ' (always)' })))));
+          h('span', { class: 'muted', text: e.label ? ` when "${e.label}"` : par ? ' (in parallel)' : picks ? ' (when it picks this one)' : ' (always)' })))));
+    } else if (givers(n.id).length) {
+      parts.push(h('p', { class: 'help', text: `No arrow out: its result goes back to ${givers(n.id).join(' or ')}, whichever gave it the work. Drag from the dot on its right edge to send it somewhere else instead.` }));
     } else if (n.type !== 'output') {
       parts.push(h('p', { class: 'help', text: 'No arrows out yet. Drag from the dot on its right edge to the next node.' }));
     }
@@ -687,16 +732,19 @@
         h('option', { value: 'pass', selected: e.label === 'pass', text: 'passes' }),
         h('option', { value: 'fail', selected: e.label === 'fail', text: 'fails' }))));
     } else if (a.type === 'agent') {
+      const picks = a.sends !== 'all';
       parts.push(field('Label', textInput('f-label', e.label, update((v) => {
         const label = v.trim().slice(0, 40);
         if (label) e.label = label;
         else delete e.label;
-      }), { attrs: { placeholder: 'none: always fires', maxlength: '40' } }),
-      'Leave it empty and the arrow always fires. With labels (like "approved" and "changes needed"), the agent chooses one, and only the arrows with that label fire.'));
+      }), { attrs: { placeholder: picks ? `none: the choice is called ${e.to}` : 'none: always fires', maxlength: '40' } }),
+      picks
+        ? `${e.from} picks one of its arrows each time. A label names this choice for it (like "approved" or "changes needed"); without one, the choice is named after ${e.to}.`
+        : 'Leave it empty and the arrow fires every time, with the other unlabeled ones. With labels (like "approved" and "changes needed"), the agent chooses one, and only the arrows with that label fire.'));
     } else {
       parts.push(h('p', { class: 'help', text: `Arrows from the ${a.type === 'human' ? 'human' : a.type} node have no label: they always fire.` }));
     }
-    const others = outs(e.from).filter((x) => !x.label).length;
+    const others = parallelCount(e.from);
     if (!e.label && others > 1) {
       parts.push(h('p', { class: 'help', text: `${e.from} sends to ${others} nodes at once. They work in parallel, each in its own copy of the folder, and a Choose or Output node lets you keep one result.` }));
     }

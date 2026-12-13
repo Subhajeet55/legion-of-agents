@@ -77,6 +77,38 @@ class Validation(unittest.TestCase):
         self.assertIn("lowercase", errs([h, dict(a, id="Bad Id"), out], [e("human", "Bad Id")]))
         warnings = graph.problems({"nodes": [h, a, dict(a, id="b"), out], "edges": [e("human", "a"), e("a", "end")]})[1]
         self.assertEqual(warnings, ["b has no arrow out, so its work stops there", "b cannot be reached from the human node"])
+        self.assertIn('sends must be "one"', errs([h, dict(a, sends="some"), out], [e("human", "a"), e("a", "end")]))
+        # A worker with no arrow out reports back to the agent that gave it work, so that is no warning.
+        team = {"nodes": [h, a, dict(a, id="w"), out], "edges": [e("human", "a"), e("a", "w"), e("a", "end")]}
+        self.assertEqual(graph.problems(team), ([], []))
+
+    def test_where_results_go(self):
+        h, out = {"id": "human", "type": "human"}, {"id": "end", "type": "output"}
+        lead, w1, w2 = agent("lead", "m"), agent("w1", "m"), agent("w2", "m")
+        g = {"nodes": [h, lead, w1, w2, out], "edges": [e("human", "lead"), e("lead", "w1"), e("lead", "w2"), e("lead", "end")]}
+        # An agent with several arrows picks one: each arrow is a choice, named after its target.
+        self.assertEqual(graph.arrow_plan(g, "lead"), ([], {"w1": ["w1"], "w2": ["w2"], "end": ["end"]}))
+        self.assertEqual(graph.destinations(g, "lead", "human", "w2"), ["w2"])
+        text, names = graph.routes(g, "lead", "human")
+        self.assertEqual(names, ["w1", "w2", "end"])
+        self.assertIn('"w1": to w1 (Do your part.), and reports back to you', text)
+        self.assertIn("write \"content\" as clear instructions", text)
+        # A worker with no arrow out reports back to the agent that gave it work; given work by you, it stops.
+        self.assertEqual(graph.destinations(g, "w1", "lead", None), ["lead"])
+        self.assertIn("goes back to lead", graph.routes(g, "w1", "lead")[0])
+        self.assertEqual(graph.destinations(g, "w1", "human", None), [])
+        # "all": the unlabeled arrows fire together, in parallel; labels stay a choice.
+        lead["sends"] = "all"
+        self.assertEqual(graph.arrow_plan(g, "lead"), (["w1", "w2", "end"], {}))
+        g["edges"][-1]["label"] = "finish"  # a single label is no choice either: it fires with the rest
+        self.assertEqual(graph.arrow_plan(g, "lead"), (["w1", "w2", "end"], {}))
+        g["edges"].append(e("lead", "w3", "redo"))
+        self.assertEqual(graph.arrow_plan(g, "lead"), (["w1", "w2"], {"finish": ["end"], "redo": ["w3"]}))
+        # One arrow, or one label, is no choice.
+        solo = {"nodes": [h, agent("a", "m"), out], "edges": [e("human", "a"), e("a", "end", "done")]}
+        self.assertEqual(graph.arrow_plan(solo, "a"), (["end"], {}))
+        self.assertIn("(it picks one)", graph.describe(graph.load_template("lead-and-team")))
+        self.assertIn("(in parallel)", graph.describe(graph.load_template("best-of-two")))
 
     def test_branch_visibility(self):
         self.assertTrue(graph.visible("", [[1, 0]]))
@@ -181,7 +213,7 @@ class GraphRuns(TempHome):
         (project / "node_modules" / "dep").mkdir(parents=True)
         (project / "node_modules" / "dep" / "x.js").write_text("dep")
         (project / "shared.txt").write_text("original")
-        g = make_graph(url, [agent("planner", "p"), agent("a", "a"), agent("b", "b"), {"id": "pick", "type": "choose"},
+        g = make_graph(url, [agent("planner", "p", sends="all"), agent("a", "a"), agent("b", "b"), {"id": "pick", "type": "choose"},
                              agent("reviewer", "r"), {"id": "end", "type": "output"}],
                        [e("human", "planner"), e("planner", "a"), e("planner", "b"), e("a", "pick"), e("b", "pick"),
                         e("pick", "reviewer"), e("reviewer", "end", "approved"), e("reviewer", "a", "changes needed")])
@@ -216,6 +248,52 @@ class GraphRuns(TempHome):
         kept = [m for m in msgs if m["from"] == "system" and "You kept the result from b" in m["content"]]
         self.assertEqual(len(kept), 1)
         self.assertEqual(msgs[-1]["status"], "done")
+
+    def test_a_lead_hands_out_work_and_gets_the_reports_back(self):
+        lead_says = iter([reply("builder", content="Build add(a, b) in calc.py"),
+                          reply("tester", content="Test add in calc.py"),
+                          reply("end", content="calc.py is built and tested")])
+        prompts = {"l": [], "b": [], "t": []}
+
+        def respond(body):
+            prompts[body["model"]].append(body["messages"][0]["content"])
+            if body["model"] == "l":
+                return next(lead_says)
+            if body["model"] == "b":
+                return reply(content="wrote calc.py", files={"calc.py": "def add(a, b):\n    return a + b\n"})
+            return reply(content="add(2, 3) == 5: passed")
+        url = self.serve(respond)
+        g = make_graph(url, [agent("lead", "l", task="Lead: hand out the work."), agent("builder", "b"),
+                             agent("tester", "t"), {"id": "end", "type": "output"}],
+                       [e("human", "lead"), e("lead", "builder"), e("lead", "tester"), e("lead", "end")])
+        run_dir = graph.create_graph_run("a calculator", g)
+        self.assertEqual(run(run_dir), "finished")
+        flow = [(m["from"], m["to"]) for m in chat(run_dir) if m["from"] not in ("system",)]
+        self.assertEqual(flow, [("human", ["lead"]), ("lead", ["builder"]), ("builder", ["lead"]), ("lead", ["tester"]),
+                                ("tester", ["lead"]), ("lead", ["end"])])
+        self.assertEqual(state(run_dir)["turns"], 5)
+        self.assertFalse((run_dir / "branches").exists())  # one at a time, in the one folder
+        self.assertTrue((run_dir / "workspace" / "calc.py").exists())
+        self.assertIn("reports back to you", prompts["l"][0])
+        self.assertIn("goes back to lead", prompts["b"][0])
+        self.assertIn("Build add(a, b) in calc.py", prompts["b"][0])
+        self.assertIn("wrote calc.py", prompts["l"][1])  # the builder's report reached the lead
+        self.assertIn("add(2, 3) == 5: passed", prompts["l"][2])
+
+    def test_a_stuck_worker_still_reports_back_after_you_answer(self):
+        answers = {"l": iter([reply("builder", content="Build it"), reply("end", content="done")]),
+                   "b": iter([reply(status="stuck", content="Which database?"), reply(content="used sqlite")])}
+        url = self.serve(lambda body: next(answers[body["model"]]))
+        g = make_graph(url, [agent("lead", "l"), agent("builder", "b"), {"id": "end", "type": "output"}],
+                       [e("human", "lead"), e("lead", "builder"), e("lead", "end")])
+        run_dir = graph.create_graph_run("store things", g)
+        self.assertEqual(run(run_dir), "waiting")
+        from legion_of_agents import cli
+        with redirect_stdout(io.StringIO()):
+            cli.main(["say", "Use sqlite", "--run", str(run_dir)])
+        self.assertEqual(run(run_dir), "finished")
+        report = next(m for m in chat(run_dir) if m["content"] == "used sqlite")
+        self.assertEqual(report["to"], ["lead"])
 
     def test_check_node_and_return_to_sender(self):
         tries = iter(["no", "yes"])

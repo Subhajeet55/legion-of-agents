@@ -251,7 +251,7 @@ exports.run = async function run() {
         task: `${id}: do your part.`, x, y });
       const file = path.join(project, 'race.legion.json');
       fs.writeFileSync(file, JSON.stringify({ name: 'Race', nodes: [
-        { id: 'human', type: 'human', x: 0, y: 0 }, Object.assign(agent('planner', 200, 0), { tools: ['https://github.com/acme/notes'] }),
+        { id: 'human', type: 'human', x: 0, y: 0 }, Object.assign(agent('planner', 200, 0), { tools: ['https://github.com/acme/notes'], sends: 'all' }),
         agent('fast', 400, -100), agent('careful', 400, 100),
         { id: 'pick', type: 'choose', x: 600, y: 0 }, agent('judge', 800, 0), { id: 'end', type: 'output', x: 1000, y: 0 }],
       edges: [{ from: 'human', to: 'planner' }, { from: 'planner', to: 'fast' }, { from: 'planner', to: 'careful' },
