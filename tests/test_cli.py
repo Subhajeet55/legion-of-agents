@@ -12,6 +12,7 @@ from legion_of_agents import cli, core, keystore, providers
 from helpers import FakeServer, TempHome, openai_answer
 
 READY = {"claude": ("ready", "signed in"), "codex": ("ready", "logged in"), "gemini": ("ready", "ok"),
+         "copilot": ("ready", "v1.0.125"),
          "ollama": ("off", "not running"), "openrouter": ("no-key", "no key"), "openai-compatible": ("manual", "")}
 
 

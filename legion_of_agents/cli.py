@@ -17,8 +17,8 @@ def state_label(state, width=15):
     text, color = STATE_LABEL.get(state, (state, str))
     return color(f"{text:<{width}}")  # pad first, so colors do not upset the columns
 # Which provider fits which job best, when it is ready (only a starting suggestion in setup).
-PREFERRED = {"planner": ["gemini", "claude", "codex"], "builder": ["claude", "codex", "gemini"],
-             "reviewer": ["codex", "gemini", "claude"]}
+PREFERRED = {"planner": ["gemini", "claude", "codex", "copilot"], "builder": ["claude", "codex", "gemini", "copilot"],
+             "reviewer": ["codex", "gemini", "claude", "copilot"]}
 
 
 # ---------------------------------------------------------------- building a team
@@ -642,8 +642,10 @@ def cmd_models(args):
         return
     for mid, desc in models:
         print(f"  {mid:<50} {dim(desc)}")
-    if provider in ("claude", "codex", "gemini"):
+    if provider in ("claude", "codex", "gemini", "copilot"):
         print(dim(f"\nLeave the model out to use {provider}'s own default."))
+    if provider == "copilot":
+        print(dim("Your plan's models: run  copilot  and type /model."))
     print(dim(f"Use one:  --seat {provider}:<model>@builder"))
 
 

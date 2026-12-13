@@ -1,6 +1,6 @@
 # Legion of Agents
 
-Let Claude, Codex, Gemini and open models work on one goal together, with no human relaying messages between them.
+Let Claude, Codex, Gemini, GitHub Copilot and open models work on one goal together, with no human relaying messages between them.
 
 You pick how many models take part and which LLM sits in each seat. One plans, one builds, one reviews, or any mix you like. Or draw the flow as a graph: which model's result goes to which, with branches that run in parallel in their own copies of the folder, so you keep the best one. They talk through a shared chat file, and a watcher program passes each message to the model it is addressed to. Claude, Codex and Gemini run through their own command-line tools, signed in with the subscriptions you already have, so there are no per-token API bills. Open models come in through OpenRouter's free tier, Ollama, or any OpenAI-compatible API.
 
@@ -164,6 +164,7 @@ Leave out the model to use that CLI's own default. Leave out the role and you ge
 | `claude` | `claude -p` (Claude Code) | [Claude Code](https://github.com/anthropics/claude-code) (`npm install -g @anthropic-ai/claude-code`), signed in: `claude auth login` | No. Claude Code needs a paid Claude plan (Pro or higher) or API billing. |
 | `codex` | `codex exec` (Codex CLI) | The Codex CLI (`npm install -g @openai/codex`) or the Codex desktop app, signed in with ChatGPT: `codex login` | Unclear. ChatGPT Free has a small Codex allowance, but reports differ on whether it covers the CLI. Paid plans (Plus and up) work. |
 | `gemini` | `agy -p` (Antigravity CLI) | The [Antigravity CLI](https://antigravity.google); run `agy` once to sign in with Google. `agy usage` shows your quota. | Yes, with a weekly quota. |
+| `copilot` | `copilot -p` (GitHub Copilot CLI) | The [Copilot CLI](https://github.com/github/copilot-cli) (`winget install GitHub.Copilot`, `brew install --cask copilot-cli` or `npm install -g @github/copilot`), signed in: `copilot login` | Depends on your Copilot plan. Each turn uses one request from its monthly allowance. |
 | `openrouter` | OpenRouter's chat API | An [OpenRouter](https://openrouter.ai) key: `legion auth set openrouter` (below) | Yes: models ending in `:free`, within daily limits. |
 | `ollama` | Your Ollama server | [Ollama](https://ollama.com) running | Downloaded models: yes, on your own hardware. `:cloud` models need an Ollama plan. |
 | `openai-compatible` | Any OpenAI-style chat API | Set `base_url` and `model` on the seat, save its key with `legion auth set NAME`, and give the seat `"key": "NAME"`. Works with Groq, Together, LM Studio and others. | Depends on the service. |
@@ -171,6 +172,8 @@ Leave out the model to use that CLI's own default. Leave out the role and you ge
 **An all-free team** is possible: Gemini through agy, plus OpenRouter's free models (and Codex, if your free ChatGPT account has Codex access). For example: `--seat gemini@builder --seat openrouter:nvidia/nemotron-3.5-super-vl:free@reviewer`. Free tiers have small quotas, and each agent turn uses one request, so keep `max_turns` low.
 
 Gemini goes through the Antigravity CLI because Google retired Gemini CLI's personal "Sign in with Google" in June 2026.
+
+Copilot's models come from your Copilot plan. Leave the model out and Copilot picks among the ones your plan includes; to see them, run `copilot` and type `/model`. `legion providers` can only check that the Copilot CLI starts, since it has no sign-in check that costs nothing; a turn that fails because you are signed out says to run `copilot login`. There is no seat for Microsoft's consumer Copilot app: Microsoft offers no API for personal accounts. GitHub Models, GitHub's free model API, was retired in July 2026.
 
 ## Signing in and API keys
 
@@ -319,6 +322,7 @@ Optional settings per seat (each provider has working defaults):
 | `exe`, `extra_args` | CLIs | Commands or paths to try (first found wins); extra arguments for that CLI. |
 | `allowed_tools`, `disallowed_tools`, `permission_mode` | claude | Tool permission rules, such as `Bash(python:*)`. |
 | `sandbox`, `effort` | codex | `--sandbox` mode (default `workspace-write`); reasoning effort (default `high`). |
+| `allow_tools`, `deny_tools`, `effort` | copilot | `--allow-tool` and `--deny-tool` rules, such as `shell(python:*)` or `write`; `--reasoning-effort`. |
 | `mode`, `effort`, `settings` | gemini | `--mode` (default `accept-edits`), `--effort`, and an agy settings object for that call only. |
 | `host`, `options`, `think` | ollama | Server address; model options such as `num_ctx`; thinking on or off. |
 | `base_url`, `api_key_env`, `response_format`, `extra_body`, `headers`, `temperature` | openrouter, openai-compatible | API address; a variable holding the key (used before the saved key); `json_schema`, `json_object` or `none`; extra request fields and headers. |
@@ -333,6 +337,7 @@ Nobody approves their actions, so each seat is limited. Each agent's prompt says
 - **Claude**: edits files (`--permission-mode acceptEdits`) and runs only the shell commands in `allowed_tools` (by default `python`, `py`, `pytest` and `node`). Anything else is refused, and the watcher prints a note for each refused call. Its PowerShell tool is turned off so every command goes through that allowlist. Allowing `python` lets it run any Python code.
 - **Codex**: `--sandbox workspace-write`, so it writes only inside the shared folder, with no approvals. Runs are `--ephemeral`, so they do not fill your Codex history.
 - **Gemini (agy)**: `--mode accept-edits` edits files in the shared folder; shell commands are refused, since nobody can approve them. agy then ends the agent's turn with no reply, so the agent is told this in its prompt, and if it tries anyway it gets one retry that names the refused command. Allow specific commands through the seat's `settings`, as command prefixes: `"settings": {"permissions": {"allow": ["command(python)"]}}`. Avoid `command(*)`.
+- **Copilot**: edits files (`--allow-tool write`) and runs only the shell commands its `allow_tools` allow (by default `python`, `py`, `pytest` and `node`), plus commands Copilot knows only read. Anything else is refused, Copilot carries on without it, and the watcher prints a note for each refused call. Its built-in GitHub tools are turned off (`--disable-builtin-mcps`), since they would act as your own GitHub account. Short prompts go on the command line; a prompt too long for one goes into a temporary file that Copilot reads, deleted after the turn.
 - **Chat-API seats**: no tools at all. They see the folder only as pasted text and change it only through the watcher's path checks.
 
 Every call counts against that account's limits. Keep `max_turns` low until you trust a setup.
