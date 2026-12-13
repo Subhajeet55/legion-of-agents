@@ -1,10 +1,20 @@
 """Test helpers: a temporary LEGION_HOME and a fake chat-API server (Ollama and OpenAI-compatible)."""
+import atexit
 import json
 import os
+import shutil
 import tempfile
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+# Every test, including the ones without TempHome, gets a throwaway home and a key file in it: never your real runs,
+# config, or password store (where a real key would be found and used).
+_SESSION_HOME = tempfile.mkdtemp(prefix="legion-tests-")
+os.environ["LEGION_HOME"] = _SESSION_HOME
+os.environ["LEGION_KEYSTORE"] = "file"
+os.environ.pop("LEGION_CONFIG", None)
+atexit.register(shutil.rmtree, _SESSION_HOME, True)
 
 
 class TempHome(unittest.TestCase):

@@ -432,6 +432,9 @@ def call_openai(seat, prompt, ctx):
         extra["provider"] = {k: v for k, v in extra["provider"].items() if k != "require_parameters"}
     body.update(extra)
     data, secs = http_json(base + "/chat/completions", body, headers, ctx["timeout"], who, local=is_local(base))
+    cost = (data.get("usage") or {}).get("cost")  # OpenRouter reports what each call cost
+    if isinstance(cost, (int, float)) and cost > 0:
+        say_line(f"note: {who} charged ${cost:.6f} for this turn ({data.get('model') or seat['model']})")
     choices = data.get("choices") or []
     if not choices:
         raise TurnError(f"{who} returned no answer: {tail(json.dumps(data), 400)}")
@@ -637,6 +640,34 @@ def list_models(provider, show_all=False):
     provider = canonical(provider)
     return {"claude": models_claude, "codex": models_codex, "gemini": models_gemini, "ollama": models_ollama,
             "openrouter": lambda: models_openrouter(show_all), "openai-compatible": lambda: []}[provider]()
+
+
+def openrouter_check(seat):
+    """(error, warning) about an OpenRouter seat's model, from OpenRouter's public list; (None, None) if all is well
+    or it cannot tell. OpenRouter answers a name it does not list exactly with some model it picks, which can be
+    the paid version of a free one, so an inexact name is an error."""
+    if canonical(seat.get("provider") or "") != "openrouter" or not seat.get("model"):
+        return None, None
+    default = PROVIDERS["openrouter"]["defaults"]["base_url"].rstrip("/")
+    if (seat.get("base_url") or default).rstrip("/") != default:
+        return None, None  # another server, whose models OpenRouter's list does not cover
+    try:
+        catalog = {m["id"]: m for m in openrouter_catalog() if m.get("id")}
+    except TurnError:
+        return None, None
+    model = seat["model"]
+    if model in catalog:
+        if is_free(catalog[model]):
+            return None, None
+        free = f"{model}:free" if f"{model}:free" in catalog else None
+        return None, (f"{model} is paid per use, from your OpenRouter credits"
+                      + (f"; the free version is {free}" if free else ""))
+    short = model.split("/")[-1].removesuffix(":free")
+    similar = sorted((i for i in catalog if i.split("/")[-1].removesuffix(":free") == short),
+                     key=lambda i: (not is_free(catalog[i]), i))[:4]
+    hint = (". Did you mean " + " or ".join(f"{i} ({'free' if is_free(catalog[i]) else 'paid'})" for i in similar)
+            + "?" if similar else ".")
+    return f"OpenRouter has no model called {model}{hint} `legion models openrouter` lists the free ones.", None
 
 
 def seat_extras(provider, model):

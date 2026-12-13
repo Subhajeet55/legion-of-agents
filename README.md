@@ -192,6 +192,8 @@ The names are `anthropic`, `openai`, `gemini`, `openrouter`, or one of your own 
 
 OpenRouter's free models allow 20 requests a minute, and 50 a day until the account has bought 10 credits (then 1,000 a day). Each agent turn is one request. `legion providers` shows how many free requests you have left today.
 
+Use OpenRouter model IDs exactly as `legion models openrouter` prints them, `:free` included. OpenRouter answers a name it does not list exactly with a model it picks, which can be the paid version, so a run or `setup` with such a name stops and suggests the exact IDs. A paid model gets a note before the run, and each paid turn prints what it cost.
+
 ## Sharing graphs
 
 A graph can be shared as a GitHub gist in your own GitHub account. There is no Legion of Agents server, and nothing else is uploaded.
@@ -353,7 +355,7 @@ Tested on Windows 11 with Python 3.10. macOS and Linux should work (the code han
 
 - Live runs, all with the check passing: two Codex seats; Claude building and Codex reviewing (Codex found real Unicode bugs twice, Claude fixed them); Gemini planning, Claude building and Codex reviewing; and the run above, a team made with `legion setup` with a chosen model in every seat (the logs confirm each CLI ran the model it was given).
 - The VS Code extension, tested inside VS Code 1.149: setting up a team, a run in the open folder through to a passing check, reopening it with a message, and stopping a watcher in the middle of a model call.
-- OpenRouter and Ollama seats are tested against fake servers only so far.
+- OpenRouter: a live run with Claude building and an OpenRouter model reviewing. Ollama seats are tested against fake servers only so far.
 
 ## License
 

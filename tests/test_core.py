@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import helpers  # noqa: F401  (a throwaway home and key store for these tests too)
 from legion_of_agents import core
 
 TEAM = [{"name": "claude", "provider": "claude", "role": "builder"},

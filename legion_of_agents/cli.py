@@ -44,6 +44,20 @@ def finish_seat(seat):
     return seat
 
 
+def check_models(seats, label="seat"):
+    """Stop before a run or a save if an OpenRouter model name is not exact; say so when one is paid."""
+    errors = []
+    for seat in seats:
+        error, warning = providers.openrouter_check(seat)
+        who = seat.get("name") or seat.get("id") or seat.get("provider")
+        if error:
+            errors.append(f"{label} {who}: {error}")
+        elif warning:
+            print(yellow(f"note: {label} {who}: {warning}"), file=sys.stderr)
+    if errors:
+        raise SystemExit("\n".join(errors))
+
+
 def parse_seat(spec):
     """[NAME=]PROVIDER[+key][:MODEL][@ROLE], for example  claude:opus@builder,  claude+key:sonnet@builder  (signs in
     with your saved Anthropic API key) or  critic=openrouter:some/model:free@reviewer"""
@@ -135,6 +149,12 @@ def ask_model(provider):
         raw = ask(f"  Model ({hint})", default).strip()
         if raw.isdigit() and 1 <= int(raw) <= len(shown):
             return shown[int(raw) - 1][0]
+        error, warning = providers.openrouter_check({"provider": provider, "model": raw}) if raw else (None, None)
+        if error:
+            print(red(f"  {error}"))
+            continue
+        if warning:
+            print(yellow(f"  note: {warning}"))
         if raw or not needs_model:
             return raw or None
         print(red("  this provider needs a model"))
@@ -284,6 +304,7 @@ def cmd_setup(args):
         core.check_team(team)
     except ValueError as e:
         raise SystemExit(str(e))
+    check_models(team)
     settings = core.settings_from(core.load_config(path))
     if args.max_turns:
         settings["max_turns"] = args.max_turns
@@ -312,6 +333,7 @@ def cmd_new_graph(args, watch_after):
         raise SystemExit("--seat, --to and --check do not apply to a graph run: the graph sets who works, "
                          "who starts and what is checked")
     g = load_graph_arg(args.graph)
+    check_models([n for n in g.get("nodes") or [] if isinstance(n, dict) and n.get("type") == "agent"], "agent")
     settings = {"max_turns": args.max_turns} if args.max_turns else {}
     workspace = "." if args.here else args.workspace
     try:
@@ -560,6 +582,7 @@ def cmd_new(args, watch_after):
     if getattr(args, "graph", None):
         return cmd_new_graph(args, watch_after)
     team, settings = load_team(args)
+    check_models(team)
     workspace = "." if args.here else args.workspace
     try:
         run_dir = core.create_run(args.goal, team, settings, start=args.to, check=args.check, name=args.name,
