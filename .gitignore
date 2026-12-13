@@ -1,0 +1,13 @@
+runs/
+__pycache__/
+*.lock
+*.tmp
+*.egg-info/
+build/
+dist/
+.venv/
+legion.json
+*.vsix
+vscode/node_modules/
+.vscode-test/
+*.whl

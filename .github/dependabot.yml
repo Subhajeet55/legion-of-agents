@@ -1,0 +1,7 @@
+# The project has no Python or npm dependencies; only the CI actions need updating.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly

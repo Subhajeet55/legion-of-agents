@@ -1,0 +1,161 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Legion graph",
+  "description": "Who works on the goal, and where each result goes. Open the file in the Legion Graph editor to draw it.",
+  "type": "object",
+  "required": [
+    "nodes",
+    "edges"
+  ],
+  "properties": {
+    "legion_graph": {
+      "const": 1
+    },
+    "name": {
+      "type": "string"
+    },
+    "description": {
+      "type": "string"
+    },
+    "settings": {
+      "type": "object",
+      "properties": {
+        "max_turns": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The run pauses after this many agent turns; a message continues it."
+        },
+        "max_parallel": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "How many models may work at once, for parallel branches."
+        },
+        "turn_timeout_seconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "check_timeout_seconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "history_full_messages": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "share_dependency_folders": {
+          "type": "boolean",
+          "description": "Link node_modules and .venv into branch copies instead of copying them."
+        }
+      }
+    },
+    "nodes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "type"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$",
+            "description": "The human node is \"human\"."
+          },
+          "type": {
+            "enum": [
+              "human",
+              "agent",
+              "check",
+              "choose",
+              "output"
+            ]
+          },
+          "provider": {
+            "enum": [
+              "claude",
+              "codex",
+              "gemini",
+              "ollama",
+              "openrouter",
+              "openai-compatible"
+            ]
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "task": {
+            "type": "string",
+            "description": "What this agent does, and only that."
+          },
+          "context": {
+            "enum": [
+              "inputs",
+              "full"
+            ],
+            "description": "inputs: only the messages sent to it and its own replies. full: the whole run on its line of work."
+          },
+          "command": {
+            "type": "string",
+            "description": "For a check node: the command to run in the folder."
+          },
+          "can_write": {
+            "type": "boolean"
+          },
+          "x": {
+            "type": "number"
+          },
+          "y": {
+            "type": "number"
+          },
+          "tools": {
+            "type": "array",
+            "maxItems": 8,
+            "items": {
+              "type": "string"
+            },
+            "description": "For an agent node: GitHub links (https://github.com/owner/repo, or .../tree/branch/folder) the agent can read and run. They are downloaded into the run when it starts."
+          },
+          "auth": {
+            "enum": [
+              "subscription",
+              "api-key"
+            ],
+            "description": "claude, codex and gemini: sign in with your plan (the default) or with your saved API key, paid per use."
+          },
+          "key": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$",
+            "description": "The name of a key saved with `legion auth set NAME`. Never the key itself."
+          }
+        }
+      }
+    },
+    "edges": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "from",
+          "to"
+        ],
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 40,
+            "description": "No label: always fires. With labels, the agent picks one; from a check node, \"pass\" or \"fail\"."
+          }
+        }
+      }
+    }
+  }
+}

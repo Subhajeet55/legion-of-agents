@@ -1,0 +1,105 @@
+{
+  "legion_graph": 1,
+  "name": "Best of two",
+  "description": "Two builders try the same plan in parallel, each in its own copy of the folder. You keep the better one, a reviewer checks it, and the first builder fixes what is left.",
+  "settings": {
+    "max_turns": 20,
+    "max_parallel": 3
+  },
+  "nodes": [
+    {
+      "id": "human",
+      "type": "human",
+      "x": 40,
+      "y": 200
+    },
+    {
+      "id": "planner",
+      "type": "agent",
+      "provider": "gemini",
+      "model": null,
+      "task": "Planner: turn the goal into a short numbered plan, with a concrete way to check each step. Do not write the code.",
+      "context": "inputs",
+      "x": 260,
+      "y": 200
+    },
+    {
+      "id": "builder-a",
+      "type": "agent",
+      "provider": "claude",
+      "model": null,
+      "task": "Builder: write and change the code to reach the goal, following the plan if there is one. Run the code and its tests before you hand it on.",
+      "context": "inputs",
+      "x": 500,
+      "y": 90
+    },
+    {
+      "id": "builder-b",
+      "type": "agent",
+      "provider": "codex",
+      "model": null,
+      "task": "Builder: write and change the code to reach the goal, following the plan if there is one. Run the code and its tests before you hand it on.",
+      "context": "inputs",
+      "x": 500,
+      "y": 310
+    },
+    {
+      "id": "pick",
+      "type": "choose",
+      "x": 740,
+      "y": 200
+    },
+    {
+      "id": "reviewer",
+      "type": "agent",
+      "provider": "codex",
+      "model": null,
+      "task": "Reviewer: check the work against the goal. Read the code, run the tests, try edge cases. Approve only what you checked; otherwise list exactly what to fix, with file names and line numbers.",
+      "context": "inputs",
+      "x": 960,
+      "y": 200
+    },
+    {
+      "id": "output",
+      "type": "output",
+      "x": 1200,
+      "y": 200
+    }
+  ],
+  "edges": [
+    {
+      "from": "human",
+      "to": "planner"
+    },
+    {
+      "from": "planner",
+      "to": "builder-a"
+    },
+    {
+      "from": "planner",
+      "to": "builder-b"
+    },
+    {
+      "from": "builder-a",
+      "to": "pick"
+    },
+    {
+      "from": "builder-b",
+      "to": "pick"
+    },
+    {
+      "from": "pick",
+      "to": "reviewer"
+    },
+    {
+      "from": "reviewer",
+      "to": "builder-a",
+      "label": "changes needed"
+    },
+    {
+      "from": "reviewer",
+      "to": "output",
+      "label": "approved"
+    }
+  ]
+}

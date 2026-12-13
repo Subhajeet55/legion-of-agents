@@ -1,0 +1,77 @@
+{
+  "legion_graph": 1,
+  "name": "Plan build review",
+  "description": "A planner writes the plan, a builder follows it, a reviewer sends it back until it is right.",
+  "settings": {
+    "max_turns": 20,
+    "max_parallel": 3
+  },
+  "nodes": [
+    {
+      "id": "human",
+      "type": "human",
+      "x": 40,
+      "y": 160
+    },
+    {
+      "id": "planner",
+      "type": "agent",
+      "provider": "gemini",
+      "model": null,
+      "task": "Planner: turn the goal into a short numbered plan, with a concrete way to check each step. Do not write the code.",
+      "context": "inputs",
+      "x": 260,
+      "y": 160
+    },
+    {
+      "id": "builder",
+      "type": "agent",
+      "provider": "claude",
+      "model": null,
+      "task": "Builder: write and change the code to reach the goal, following the plan if there is one. Run the code and its tests before you hand it on.",
+      "context": "inputs",
+      "x": 500,
+      "y": 160
+    },
+    {
+      "id": "reviewer",
+      "type": "agent",
+      "provider": "codex",
+      "model": null,
+      "task": "Reviewer: check the work against the goal. Read the code, run the tests, try edge cases. Approve only what you checked; otherwise list exactly what to fix, with file names and line numbers.",
+      "context": "inputs",
+      "x": 740,
+      "y": 160
+    },
+    {
+      "id": "output",
+      "type": "output",
+      "x": 980,
+      "y": 160
+    }
+  ],
+  "edges": [
+    {
+      "from": "human",
+      "to": "planner"
+    },
+    {
+      "from": "planner",
+      "to": "builder"
+    },
+    {
+      "from": "builder",
+      "to": "reviewer"
+    },
+    {
+      "from": "reviewer",
+      "to": "builder",
+      "label": "changes needed"
+    },
+    {
+      "from": "reviewer",
+      "to": "output",
+      "label": "approved"
+    }
+  ]
+}

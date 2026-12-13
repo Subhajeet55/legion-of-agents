@@ -1,0 +1,12 @@
+# Changelog
+
+## 0.1.0 (not released yet)
+
+The first version, under the name Legion of Agents (it was called orchestra while it was being built).
+
+- Teams of seats: Claude, Codex and Gemini through their own command-line tools and subscriptions, and open models through OpenRouter, Ollama or any OpenAI-compatible API.
+- Graphs: agents, checks, choices and outputs, with parallel branches in their own copies of the folder.
+- Tools from GitHub for each agent, downloaded into the run and deleted after asking.
+- Signing in with a subscription or an API key per seat; keys kept in the system's password store.
+- Sharing graphs as GitHub gists.
+- A VS Code extension: runs, a live chat panel, a team setup, and a graph editor.

@@ -1,0 +1,274 @@
+"""Graph runs, end to end, against a fake model server: loops, parallel branches, choices, checks, stuck agents."""
+import io
+import json
+import os
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+
+from legion_of_agents import core, graph
+from helpers import FakeServer, TempHome, openai_answer
+
+
+def agent(id, model, task="Do your part.", **kw):
+    return {"id": id, "type": "agent", "provider": "openai-compatible", "model": model, "task": task, **kw}
+
+
+def make_graph(url, nodes, edges):
+    for n in nodes:
+        if n["type"] == "agent":
+            n["base_url"] = url
+    return {"nodes": [{"id": "human", "type": "human"}] + nodes, "edges": edges}
+
+
+def e(a, b, label=None):
+    return {"from": a, "to": b, **({"label": label} if label else {})}
+
+
+def reply(to_outcome=None, content="done", status="continue", files=None):
+    r = {"status": status, "content": content}
+    if to_outcome:
+        r["outcome"] = to_outcome
+    if files:
+        r["files"] = [{"path": p, "content": c} for p, c in files.items()]
+    return openai_answer(json.dumps(r))
+
+
+def run(run_dir):
+    with redirect_stdout(io.StringIO()):
+        return graph.watch(run_dir, stop_when_waiting=True)
+
+
+def chat(run_dir):
+    return core.Chat(run_dir).read()
+
+
+def state(run_dir):
+    return json.loads((Path(run_dir) / "state.json").read_text(encoding="utf-8"))
+
+
+class Validation(unittest.TestCase):
+    def test_templates_are_valid(self):
+        names = [n for n, _ in graph.list_templates()]
+        self.assertIn("best-of-two", names)
+        for n in names:
+            self.assertEqual(graph.problems(graph.load_template(n)), ([], []), n)
+
+    def test_problems_are_explained(self):
+        def errs(nodes, edges):
+            return " | ".join(graph.problems({"nodes": nodes, "edges": edges})[0])
+        h, out = {"id": "human", "type": "human"}, {"id": "end", "type": "output"}
+        a = {"id": "a", "type": "agent", "provider": "claude", "task": "x"}
+        self.assertEqual(errs([h, a, out], [e("human", "a"), e("a", "end")]), "")
+        self.assertIn("exactly one human", errs([a, out], [e("a", "end")]))
+        self.assertIn("output node", errs([h, a], [e("human", "a")]))
+        self.assertIn("give it a task", errs([h, dict(a, task=""), out], [e("human", "a"), e("a", "end")]))
+        self.assertIn("unknown provider", errs([h, dict(a, provider="nope"), out], [e("human", "a"), e("a", "end")]))
+        self.assertIn("both ends", errs([h, a, out], [e("human", "zz")]))
+        self.assertIn("send to itself", errs([h, a, out], [e("human", "a"), e("a", "a"), e("a", "end")]))
+        self.assertIn("nothing is sent to the human", errs([h, a, out], [e("human", "a"), e("a", "human")]))
+        self.assertIn('"pass" or "fail"', errs([h, a, {"id": "t", "type": "check", "command": "x"}, out],
+                                               [e("human", "a"), e("a", "t"), e("t", "end", "ok")]))
+        self.assertIn("no path leads", errs([h, a, out], [e("human", "a")]))
+        self.assertIn("lowercase", errs([h, dict(a, id="Bad Id"), out], [e("human", "Bad Id")]))
+        warnings = graph.problems({"nodes": [h, a, dict(a, id="b"), out], "edges": [e("human", "a"), e("a", "end")]})[1]
+        self.assertEqual(warnings, ["b has no arrow out, so its work stops there", "b cannot be reached from the human node"])
+
+    def test_branch_visibility(self):
+        self.assertTrue(graph.visible("", [[1, 0]]))
+        self.assertTrue(graph.visible("g1.0", [[1, 0], [2, 1]]))
+        self.assertFalse(graph.visible("g1.1", [[1, 0]]))
+        self.assertFalse(graph.visible("g1.1", []))
+        self.assertTrue(graph.visible("g1.1", [], kept=["g1.1"]))  # a kept branch joins its parent line
+
+
+class Folders(unittest.TestCase):
+    def test_copy_and_write_back(self):
+        root = Path(tempfile.mkdtemp())
+        parent, branch = root / "parent", root / "branch"
+        (parent / "pkg").mkdir(parents=True)
+        (parent / "keep.txt").write_text("same")
+        (parent / "gone.txt").write_text("delete me")
+        (parent / "pkg" / "mod.py").write_text("v1")
+        (parent / ".git").mkdir()
+        (parent / ".git" / "HEAD").write_text("ref")
+        (parent / "node_modules" / "lib").mkdir(parents=True)
+        (parent / "node_modules" / "lib" / "index.js").write_text("dep")
+        copied = graph.copy_folder(parent, branch)
+        self.assertEqual(sorted(copied), ["gone.txt", "keep.txt", "pkg/mod.py"])
+        self.assertFalse((branch / ".git").exists())
+        self.assertEqual((branch / "node_modules" / "lib" / "index.js").read_text(), "dep")  # linked, not copied
+        (branch / "gone.txt").unlink()
+        (branch / "pkg" / "mod.py").write_text("v2")
+        (branch / "new.txt").write_text("new")
+        (parent / "user-added.txt").write_text("mine")  # added to the parent while the branch worked
+        changed, removed = graph.write_back(branch, parent, copied)
+        self.assertEqual((changed, removed), (["new.txt", "pkg/mod.py"], ["gone.txt"]))
+        self.assertEqual((parent / "pkg" / "mod.py").read_text(), "v2")
+        self.assertTrue((parent / "user-added.txt").exists())
+        self.assertEqual((parent / "node_modules" / "lib" / "index.js").read_text(), "dep")
+
+
+class GraphRuns(TempHome):
+    def setUp(self):
+        super().setUp()
+        self.srv = None
+
+    def tearDown(self):
+        if self.srv:
+            self.srv.close()
+        super().tearDown()
+
+    def serve(self, responder):
+        self.srv = FakeServer(responder)
+        return self.srv.url + "/v1"
+
+    def test_review_loop_until_approved(self):
+        reviews = iter(["changes needed", "approved"])
+        prompts = {"b": [], "r": []}
+
+        def respond(body):
+            prompts[body["model"]].append(body)
+            if body["model"] == "b":
+                return reply(content=f"built v{len(prompts['b'])}", files={"app.py": f"V = {len(prompts['b'])}\n"})
+            return reply(next(reviews), content=f"review {len(prompts['r'])}")
+        url = self.serve(respond)
+        g = make_graph(url, [agent("builder", "b"), agent("reviewer", "r", task="Reviewer: check it."),
+                             {"id": "end", "type": "output"}],
+                       [e("human", "builder"), e("builder", "reviewer"),
+                        e("reviewer", "builder", "changes needed"), e("reviewer", "end", "approved")])
+        run_dir = graph.create_graph_run("make app.py", g)
+        self.assertEqual(run(run_dir), "finished")
+        msgs = chat(run_dir)
+        self.assertEqual([(m["from"], m.get("outcome")) for m in msgs], [
+            ("human", None), ("builder", None), ("reviewer", "changes needed"), ("builder", None),
+            ("reviewer", "approved"), ("system", None)])
+        self.assertEqual(msgs[-1]["status"], "done")
+        self.assertEqual((run_dir / "workspace" / "app.py").read_text(), "V = 2\n")
+        schema = prompts["r"][0]["response_format"]["json_schema"]["schema"]
+        self.assertEqual(schema["properties"]["outcome"]["enum"], ["changes needed", "approved"])
+        self.assertNotIn("outcome", prompts["b"][0]["response_format"]["json_schema"]["schema"]["properties"])
+        review_prompt = prompts["r"][0]["messages"][0]["content"]
+        self.assertIn('"approved": to end, the end of the run', review_prompt)
+        self.assertIn("Reviewer: check it.", review_prompt)
+        second_build = prompts["b"][1]["messages"][0]["content"]
+        self.assertIn("review 1", second_build)  # the reviewer's message reached the builder
+        self.assertEqual(state(run_dir)["turns"], 4)
+
+    def test_parallel_branches_and_choosing(self):
+        windows = {}
+        lock = threading.Lock()
+
+        def respond(body):
+            model = body["model"]
+            start = time.time()
+            if model == "p":
+                return reply(content="plan: write your file")
+            time.sleep(0.6)
+            with lock:
+                windows[model] = (start, time.time())
+            if model == "a":
+                return reply(content="a wrote a.txt", files={"a.txt": "from a", "shared.txt": "a's version"})
+            if model == "b":
+                return reply(content="b wrote b.txt", files={"b.txt": "from b", "shared.txt": "b's version"})
+            return reply("approved", content="looks good")
+        url = self.serve(respond)
+        project = Path(self.home) / "project"
+        (project / "node_modules" / "dep").mkdir(parents=True)
+        (project / "node_modules" / "dep" / "x.js").write_text("dep")
+        (project / "shared.txt").write_text("original")
+        g = make_graph(url, [agent("planner", "p"), agent("a", "a"), agent("b", "b"), {"id": "pick", "type": "choose"},
+                             agent("reviewer", "r"), {"id": "end", "type": "output"}],
+                       [e("human", "planner"), e("planner", "a"), e("planner", "b"), e("a", "pick"), e("b", "pick"),
+                        e("pick", "reviewer"), e("reviewer", "end", "approved"), e("reviewer", "a", "changes needed")])
+        run_dir = graph.create_graph_run("two tries", g, workspace=project)
+        self.assertEqual(run(run_dir), "waiting")
+
+        # Both branches ran at the same time, each in its own copy; the real folder is untouched so far.
+        (a0, a1), (b0, b1) = windows["a"], windows["b"]
+        self.assertTrue(a0 < b1 and b0 < a1, "the two branches did not overlap")
+        self.assertEqual((project / "shared.txt").read_text(), "original")
+        self.assertFalse((project / "a.txt").exists() or (project / "b.txt").exists())
+        branches = sorted(p.name for p in (run_dir / "branches").iterdir())
+        self.assertEqual(branches, ["g1.0", "g1.1"])
+        self.assertEqual((run_dir / "branches" / "g1.1" / "node_modules" / "dep" / "x.js").read_text(), "dep")
+        wait = graph.waiting_choice(run_dir)
+        self.assertEqual(wait["node"], "pick")
+        froms = [o["from"] for o in wait["options"]]
+        self.assertEqual(sorted(froms), ["a", "b"])
+        note = chat(run_dir)[-1]
+        self.assertEqual((note["from"], note["status"]), ("system", "choose"))
+        self.assertIn("legion choose", note["content"])
+
+        # You keep b's result: its files go into the real folder, a's do not.
+        from legion_of_agents import cli
+        with redirect_stdout(io.StringIO()):
+            cli.main(["choose", str(froms.index("b") + 1), "--run", str(run_dir)])
+        self.assertEqual(run(run_dir), "finished")
+        self.assertEqual((project / "shared.txt").read_text(), "b's version")
+        self.assertTrue((project / "b.txt").exists())
+        self.assertFalse((project / "a.txt").exists())
+        msgs = chat(run_dir)
+        kept = [m for m in msgs if m["from"] == "system" and "You kept the result from b" in m["content"]]
+        self.assertEqual(len(kept), 1)
+        self.assertEqual(msgs[-1]["status"], "done")
+
+    def test_check_node_and_return_to_sender(self):
+        tries = iter(["no", "yes"])
+        url = self.serve(lambda body: reply(content="wrote ok.txt", files={"ok.txt": next(tries)}))
+        check = f'"{sys.executable}" -c "import sys; sys.exit(open(\'ok.txt\').read() != \'yes\')"'
+        g = make_graph(url, [agent("builder", "b"), {"id": "tests", "type": "check", "command": check},
+                             {"id": "end", "type": "output"}],
+                       [e("human", "builder"), e("builder", "tests"), e("tests", "end", "pass")])  # no fail arrow
+        run_dir = graph.create_graph_run("make ok.txt say yes", g)
+        self.assertEqual(run(run_dir), "finished")
+        checks = [(m["outcome"], m["to"]) for m in chat(run_dir) if m["from"] == "tests"]
+        self.assertEqual(checks, [("fail", ["builder"]), ("pass", ["end"])])
+        self.assertEqual(state(run_dir)["turns"], 2)  # checks are not agent turns
+
+    def test_stuck_agent_waits_for_you(self):
+        answers = iter([reply(status="stuck", content="Which database?"), reply(content="used sqlite")])
+        url = self.serve(lambda body: next(answers))
+        g = make_graph(url, [agent("builder", "b"), {"id": "end", "type": "output"}],
+                       [e("human", "builder"), e("builder", "end")])
+        run_dir = graph.create_graph_run("store things", g)
+        self.assertEqual(run(run_dir), "waiting")
+        last = chat(run_dir)[-1]
+        self.assertEqual((last["from"], last["to"], last["status"]), ("builder", "human", "stuck"))
+        from legion_of_agents import cli
+        with redirect_stdout(io.StringIO()):
+            cli.main(["say", "Use sqlite", "--run", str(run_dir)])  # goes to the stuck node by default
+        self.assertEqual(run(run_dir), "finished")
+        self.assertIn("Use sqlite", self.srv.requests[-1]["body"]["messages"][0]["content"])
+
+    def test_a_dead_end_branch_lets_the_other_through(self):
+        def respond(body):
+            return reply(content=f"{body['model']} done", files={f"{body['model']}.txt": "x"})
+        url = self.serve(respond)
+        g = make_graph(url, [agent("a", "a"), agent("b", "b"), {"id": "end", "type": "output"}],
+                       [e("human", "a"), e("human", "b"), e("a", "end")])  # b's work goes nowhere
+        run_dir = graph.create_graph_run("race", g)
+        self.assertEqual(run(run_dir), "finished")
+        self.assertTrue((run_dir / "workspace" / "a.txt").exists())
+        self.assertFalse((run_dir / "workspace" / "b.txt").exists())
+        self.assertTrue(any("Only one parallel result arrived" in m["content"] for m in chat(run_dir)))
+
+    def test_turn_limit_pauses_and_a_message_continues(self):
+        url = self.serve(lambda body: reply("again", content="one more round"))
+        g = make_graph(url, [agent("a", "a"), agent("b", "b"), {"id": "end", "type": "output"}],
+                       [e("human", "a"), e("a", "b"), e("b", "a", "again"), e("b", "end", "finish")])
+        run_dir = graph.create_graph_run("loop", g, settings={"max_turns": 3})
+        self.assertEqual(run(run_dir), "waiting")
+        self.assertEqual(state(run_dir)["turns"], 3)
+        self.assertIn("Turn limit reached", chat(run_dir)[-1]["content"])
+        core.Chat(run_dir).append("human", "a", "continue", "keep going")
+        self.srv.responder = lambda body: reply("finish", content="finished") if body["model"] == "b" else reply(content="ok")
+        self.assertEqual(run(run_dir), "finished")
+
+
+if __name__ == "__main__":
+    unittest.main()

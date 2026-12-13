@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+# "legion" on PyPI is an unrelated project, so the package is legion-of-agents; the command is `legion`.
+name = "legion-of-agents"
+dynamic = ["version"]
+description = "Let Claude, Codex, Gemini and open models work together on one goal, with no human relaying messages."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "Subhajeet Das" }]
+dependencies = []
+keywords = ["llm", "multi-agent", "claude", "codex", "gemini", "ollama", "openrouter", "orchestration", "cli"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Operating System :: OS Independent",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Topic :: Software Development",
+]
+
+[project.scripts]
+legion = "legion_of_agents.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "legion_of_agents.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["legion_of_agents*"]
+
+[tool.setuptools.package-data]
+legion_of_agents = ["roles/*.md", "templates/*.json"]

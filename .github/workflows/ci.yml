@@ -1,0 +1,119 @@
+# Tests on every push to main and every pull request. Nothing is published from here.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    name: CLI, Python ${{ matrix.python }}, ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ["3.10", "3.14"]
+        include:
+          - { os: ubuntu-latest, python: "3.11" }
+          - { os: ubuntu-latest, python: "3.12" }
+          - { os: ubuntu-latest, python: "3.13" }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Tests (fake models only; no keys, no network)
+        run: python -W error::ResourceWarning -m unittest discover -s tests -v
+      - name: Installs, and the command runs
+        shell: bash
+        run: |
+          python -m venv "$RUNNER_TEMP/venv"
+          if [ -d "$RUNNER_TEMP/venv/Scripts" ]; then bin="$RUNNER_TEMP/venv/Scripts"; else bin="$RUNNER_TEMP/venv/bin"; fi
+          "$bin/python" -m pip install --quiet .
+          "$bin/legion" --version
+          "$bin/legion" graph templates
+
+  extension:
+    name: VS Code extension, ${{ matrix.os }}, VS Code ${{ matrix.vscode }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, vscode: "1.85.0" }  # the oldest version package.json allows
+          - { os: ubuntu-latest, vscode: latest }
+          - { os: windows-latest, vscode: latest }
+    defaults:
+      run:
+        working-directory: vscode
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 20
+      - name: Unit tests
+        run: node --test test/unit
+      - name: Download VS Code (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/code.tar.gz" "https://update.code.visualstudio.com/${{ matrix.vscode }}/linux-x64/stable"
+          tar -xzf "$RUNNER_TEMP/code.tar.gz" -C "$RUNNER_TEMP"
+          echo "VSCODE_EXE=$RUNNER_TEMP/VSCode-linux-x64/code" >> "$GITHUB_ENV"
+          # Ubuntu 24.04 stops Electron's sandbox from starting; allow it on this throwaway machine.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Download VS Code (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'code.zip'
+          $dir = Join-Path $env:RUNNER_TEMP 'vscode'
+          Invoke-WebRequest -Uri 'https://update.code.visualstudio.com/${{ matrix.vscode }}/win32-x64-archive/stable' -OutFile $zip
+          Expand-Archive $zip -DestinationPath $dir
+          "VSCODE_EXE=$(Join-Path $dir 'Code.exe')" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Tests inside VS Code (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a node test/run-integration.js
+      - name: Tests inside VS Code (Windows)
+        if: runner.os == 'Windows'
+        run: node test/run-integration.js
+
+  package:
+    name: Build the packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 20
+      - name: Python package (wheel and source)
+        run: |
+          python -m pip install --quiet build twine
+          python -m build
+          python -m twine check --strict dist/*
+      - name: VS Code extension (.vsix)
+        working-directory: vscode
+        run: npx --yes @vscode/vsce@3 package --no-dependencies --allow-missing-repository --out ../dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: dist/
+          if-no-files-found: error

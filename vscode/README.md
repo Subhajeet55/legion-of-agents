@@ -1,0 +1,35 @@
+# Legion of Agents for VS Code
+
+Let Claude, Codex, Gemini and open models work on one goal together, with no human relaying messages between them. One plans, one builds, one reviews, or any mix you choose. Or draw the flow as a graph, with branches that run in parallel.
+
+This extension is a front end for the Legion of Agents command-line tool, `legion`, which does the work. Install that first: `pip install .` in the repository folder (see the main README there).
+
+## What you get
+
+- **Runs** view in the activity bar: every run, with what it is doing now (working, waiting for you, finished).
+- **Legion: Start a Run**: the goal, the models (your saved team, or choose them seat by seat), where they work (the open folder, or a new empty one), and a check command that must pass before the run counts as done.
+- **Chat panel**: the conversation, live. Message the team, resume a paused run, stop one, open its folder.
+- **Legion: Set Up Team**: how many models, and for each seat the provider, model, role and name, picked from the models you actually have. Saved for all projects, or for the open project only (`legion.json`).
+- **Legion: New Graph**: a canvas for `.legion.json` files. Add agents (each with one task), checks that run your tests, choose nodes and an output; drag from a node's dot to another node to connect them. Two or more unlabeled arrows from one node run in parallel, each in its own copy of the folder; labeled arrows (like `approved` and `changes needed`) let the agent pick the way. Problems show in the side panel as you edit, and **Run** starts the graph. It is an ordinary file, so undo, save and git work as usual; **Edit as JSON** opens the text.
+- **Tools from GitHub**: each agent can list GitHub links (a repository, or one folder such as a skill). They are downloaded into the run when it starts. When the run finishes, VS Code asks whether to delete them; the chat panel also has a **Delete tools** button, and **Legion: Delete a Run's Downloaded Tools** does the same from the palette or the Runs view.
+- **Choices in the chat**: when parallel branches finish, the chat panel shows each result with **Keep this one** and **Open its folder**.
+- **Legion: Check Providers**: which providers are installed and signed in, with a shortcut to sign in to the ones that are not.
+- **API keys**: **Legion: Save an API Key** takes a key in a hidden box and keeps it in your system's password store (Windows Credential Manager, or the Keychain or Secret Service through the CLI). In the graph editor, Claude, Codex and Gemini agents have **Signs in with**: your subscription, or an API key (paid per use). Keys never go in a graph file. **Legion: Remove a Saved API Key** deletes one, after asking.
+- **Sharing graphs**: **Share** in the graph editor makes the graph a GitHub gist in your account, using VS Code's own GitHub sign-in with only the gist permission. You choose link-only or public each time. **Legion: Open a Shared Graph** takes a link, saves the graph in your folder and says what it would run: its check commands, the tools it downloads, and which agents use API keys. Settings that could run other programs or send your keys elsewhere are removed. **Legion: Browse Shared Graphs** lists yours, or a GitHub user's public ones.
+
+The watcher runs in a VS Code terminal named after the run, so every step is visible. Closing that terminal, or pressing Ctrl+C in it, stops the run; Resume starts it again where it stopped.
+
+When the agents work in your open folder, they change files without asking. The extension warns you the first time for each folder. Commit your work first.
+
+## Settings
+
+- `legion.command`: how to run the CLI, as a list, for example `["python", "-m", "legion_of_agents"]`. Empty (the default) tries `legion`, then `python -m legion_of_agents`.
+
+## Tests
+
+```
+node --test test/unit
+node test/run-integration.js
+```
+
+The second opens VS Code with a throwaway profile and runs the extension against a fake model server.

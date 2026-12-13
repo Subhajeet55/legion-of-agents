@@ -1,0 +1,263 @@
+{
+  "name": "legion-of-agents",
+  "displayName": "Legion of Agents",
+  "description": "Let Claude, Codex, Gemini and open models work on one goal together, with no human relaying messages. Draw how they work together as a graph. A front end for the legion command-line tool.",
+  "version": "0.1.0",
+  "publisher": "legion-of-agents",
+  "license": "Apache-2.0",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "AI",
+    "Other"
+  ],
+  "keywords": [
+    "multi-agent",
+    "claude",
+    "codex",
+    "gemini",
+    "openrouter",
+    "ollama",
+    "agents",
+    "graph"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [],
+  "scripts": {
+    "test": "node --test test/unit",
+    "test:vscode": "node test/run-integration.js"
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "legion.start",
+        "title": "Start a Run",
+        "category": "Legion",
+        "icon": "$(play)"
+      },
+      {
+        "command": "legion.newGraph",
+        "title": "New Graph",
+        "category": "Legion",
+        "icon": "$(type-hierarchy)"
+      },
+      {
+        "command": "legion.setup",
+        "title": "Set Up Team",
+        "category": "Legion",
+        "icon": "$(organization)"
+      },
+      {
+        "command": "legion.providers",
+        "title": "Check Providers",
+        "category": "Legion",
+        "icon": "$(plug)"
+      },
+      {
+        "command": "legion.openChat",
+        "title": "Open Chat",
+        "category": "Legion",
+        "icon": "$(comment-discussion)"
+      },
+      {
+        "command": "legion.resume",
+        "title": "Resume Run",
+        "category": "Legion",
+        "icon": "$(debug-start)"
+      },
+      {
+        "command": "legion.stop",
+        "title": "Stop Run",
+        "category": "Legion",
+        "icon": "$(debug-stop)"
+      },
+      {
+        "command": "legion.say",
+        "title": "Send a Message to a Run",
+        "category": "Legion"
+      },
+      {
+        "command": "legion.openRunFolder",
+        "title": "Open the Run's Folder",
+        "category": "Legion",
+        "icon": "$(folder-opened)"
+      },
+      {
+        "command": "legion.refresh",
+        "title": "Refresh",
+        "category": "Legion",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "legion.cleanTools",
+        "title": "Delete a Run's Downloaded Tools",
+        "category": "Legion",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "legion.saveKey",
+        "title": "Save an API Key",
+        "category": "Legion",
+        "icon": "$(key)"
+      },
+      {
+        "command": "legion.removeKey",
+        "title": "Remove a Saved API Key",
+        "category": "Legion"
+      },
+      {
+        "command": "legion.shareGraph",
+        "title": "Share This Graph on GitHub",
+        "category": "Legion",
+        "icon": "$(cloud-upload)"
+      },
+      {
+        "command": "legion.openSharedGraph",
+        "title": "Open a Shared Graph",
+        "category": "Legion",
+        "icon": "$(cloud-download)"
+      },
+      {
+        "command": "legion.browseSharedGraphs",
+        "title": "Browse Shared Graphs",
+        "category": "Legion"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "legion",
+          "title": "Legion",
+          "icon": "media/legion.svg"
+        }
+      ]
+    },
+    "views": {
+      "legion": [
+        {
+          "id": "legion.runs",
+          "name": "Runs"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "legion.runs",
+        "contents": "Let several AI models work on one goal together: one plans, one builds, one reviews.\n[Start a Run](command:legion.start)\n[Set Up Team](command:legion.setup)\nOr draw how they work together, with branches that run in parallel: [New Graph](command:legion.newGraph)\nCheck which models are installed and signed in: [Check Providers](command:legion.providers)"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "legion.start",
+          "when": "view == legion.runs",
+          "group": "navigation@1"
+        },
+        {
+          "command": "legion.newGraph",
+          "when": "view == legion.runs",
+          "group": "navigation@2"
+        },
+        {
+          "command": "legion.setup",
+          "when": "view == legion.runs",
+          "group": "navigation@3"
+        },
+        {
+          "command": "legion.refresh",
+          "when": "view == legion.runs",
+          "group": "navigation@4"
+        },
+        {
+          "command": "legion.providers",
+          "when": "view == legion.runs",
+          "group": "more@1"
+        },
+        {
+          "command": "legion.openSharedGraph",
+          "when": "view == legion.runs",
+          "group": "more@2"
+        },
+        {
+          "command": "legion.browseSharedGraphs",
+          "when": "view == legion.runs",
+          "group": "more@3"
+        },
+        {
+          "command": "legion.saveKey",
+          "when": "view == legion.runs",
+          "group": "more@4"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "legion.resume",
+          "when": "view == legion.runs && viewItem == run.idle",
+          "group": "inline@1"
+        },
+        {
+          "command": "legion.stop",
+          "when": "view == legion.runs && viewItem == run.watching",
+          "group": "inline@1"
+        },
+        {
+          "command": "legion.openChat",
+          "when": "view == legion.runs",
+          "group": "1_run@1"
+        },
+        {
+          "command": "legion.openRunFolder",
+          "when": "view == legion.runs",
+          "group": "1_run@2"
+        },
+        {
+          "command": "legion.cleanTools",
+          "when": "view == legion.runs",
+          "group": "1_run@3"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "legion.refresh",
+          "when": "false"
+        },
+        {
+          "command": "legion.shareGraph",
+          "when": "activeCustomEditorId == legion.graphEditor"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Legion",
+      "properties": {
+        "legion.command": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "markdownDescription": "How to run the legion command-line tool, as a list: for example `[\"python\", \"-m\", \"legion\"]` or `[\"C:\\\\tools\\\\legion.exe\"]`. Leave empty to try `legion`, then `python -m legion_of_agents`."
+        }
+      }
+    },
+    "customEditors": [
+      {
+        "viewType": "legion.graphEditor",
+        "displayName": "Legion Graph",
+        "selector": [
+          {
+            "filenamePattern": "*.legion.json"
+          }
+        ],
+        "priority": "default"
+      }
+    ],
+    "jsonValidation": [
+      {
+        "fileMatch": "*.legion.json",
+        "url": "./schemas/graph.schema.json"
+      }
+    ]
+  }
+}
