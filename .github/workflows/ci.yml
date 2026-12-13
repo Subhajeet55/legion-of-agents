@@ -1,4 +1,5 @@
-# Tests on every push to main and every pull request. Nothing is published from here.
+# Tests on every push to main and every pull request. Nothing is published from here;
+# release.yml runs this same workflow before it publishes a release.
 name: CI
 
 on:
@@ -6,6 +7,7 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -114,6 +116,13 @@ jobs:
         run: npx --yes @vscode/vsce@3 package --no-dependencies --out ../dist/
       - uses: actions/upload-artifact@v7
         with:
-          name: packages
-          path: dist/
+          name: python-package
+          path: |
+            dist/*.whl
+            dist/*.tar.gz
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vscode-extension
+          path: dist/*.vsix
           if-no-files-found: error

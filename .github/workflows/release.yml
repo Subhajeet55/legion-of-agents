@@ -1,0 +1,80 @@
+# Publishes a release when you push a version tag:  git tag v0.1.0  then  git push origin v0.1.0
+#   1. checks that the tag, both package versions and CHANGELOG.md agree
+#   2. runs the whole CI: tests on Linux, Windows and macOS, and builds the packages
+#   3. uploads the Python package to PyPI (trusted publishing: no PyPI password or token is stored anywhere)
+#   4. makes a GitHub Release with the changelog entry, the Python package and the VS Code extension
+# "Run workflow" on the Actions tab does steps 1 and 2 only: a dry run that publishes nothing.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Versions and changelog agree
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: check
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: python .github/scripts/release.py check $TAG >> "$GITHUB_OUTPUT"
+
+  ci:
+    name: CI
+    needs: check
+    uses: ./.github/workflows/ci.yml
+
+  pypi:
+    name: Publish to PyPI
+    needs: [check, ci]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # PyPI accepts uploads only from this repository, this workflow file and this environment.
+    # The environment accepts only runs started by a tag matching v*.
+    environment:
+      name: pypi
+      url: https://pypi.org/project/legion-of-agents/${{ needs.check.outputs.version }}/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: python-package
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+
+  github-release:
+    name: GitHub Release
+    needs: [check, pypi]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist/
+          merge-multiple: true
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          python .github/scripts/release.py notes "$VERSION" > "$RUNNER_TEMP/notes.md"
+          ls -l dist/
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "Legion of Agents $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
