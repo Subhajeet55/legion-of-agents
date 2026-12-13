@@ -13,6 +13,14 @@
   const PROVIDERS = ['claude', 'codex', 'gemini', 'copilot', 'ollama', 'openrouter', 'openai-compatible'];
   const KEY_NAMES = { claude: 'anthropic', codex: 'openai', gemini: 'gemini' }; // providers that can use a plan or a key
   const CHAT_APIS = ['ollama', 'openrouter', 'openai-compatible'];
+  // The reasoning-effort levels each agent CLI takes (its own --help; Codex's depend on the model). Chat APIs have none.
+  const EFFORTS = {
+    claude: ['low', 'medium', 'high', 'xhigh', 'max'],
+    codex: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
+    gemini: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
+    copilot: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
+  };
+  const EFFORT_DEFAULTS = { codex: 'high' }; // Legion's own default; the others use their CLI's
   // The same links legion/tools.py accepts: a GitHub repository, or one folder of it.
   const TOOL_RE = /^(?:(?:https?:\/\/)?(?:www\.)?github\.com\/)?[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}?(?:\.git)?(?:\/tree\/[A-Za-z0-9._-]+(?:\/[^\s?#]+?)?)?\/?$/;
   const MAX_TOOLS = 8;
@@ -485,7 +493,8 @@
     if (n.type === 'agent') {
       const count = Array.isArray(n.tools) ? n.tools.length : 0;
       const fallback = defaults[n.provider] ? `${defaults[n.provider].label} (default)` : 'default model';
-      sub = `${n.provider || '?'} · ${n.model || fallback}${count ? ` · ${count} tool${count > 1 ? 's' : ''}` : ''}`;
+      sub = `${n.provider || '?'} · ${n.model || fallback}${n.effort ? ` · ${n.effort} effort` : ''}`
+        + `${count ? ` · ${count} tool${count > 1 ? 's' : ''}` : ''}`;
       body = h('div', { class: 'node-task', text: n.task ? shorten(n.task, 90) : 'No task yet: say what this agent does' });
     } else if (n.type === 'human') sub = 'The goal starts here';
     else if (n.type === 'check') sub = n.command ? `runs: ${shorten(n.command, 34)}` : 'No command yet';
@@ -685,6 +694,7 @@
         if (!CHAT_APIS.includes(n.provider)) delete n.can_write;
         if (!KEY_NAMES[n.provider]) delete n.auth;
         if (n.provider !== 'openai-compatible') delete n.key;
+        if (!(EFFORTS[n.provider] || []).includes(n.effort)) delete n.effort;
         commit();
         renderAll();
       } }, PROVIDERS.concat(PROVIDERS.includes(n.provider) ? [] : [n.provider || '']).map((p) => {
@@ -699,6 +709,20 @@
         { attrs: { list: 'model-list', placeholder: ['ollama', 'openrouter', 'openai-compatible'].includes(n.provider) ? 'required'
           : `${n.provider}'s default${defaults[n.provider] ? `: ${defaults[n.provider].id}` : ''}` } }),
       n.provider === 'openrouter' ? 'Models ending in :free cost nothing.' : null), list);
+      if (EFFORTS[n.provider]) {
+        const levels = EFFORTS[n.provider].concat(n.effort && !EFFORTS[n.provider].includes(n.effort) ? [n.effort] : []);
+        const own = EFFORT_DEFAULTS[n.provider];
+        const effortBox = h('select', { id: 'f-effort', onchange: (ev) => {
+          if (ev.target.value) n.effort = ev.target.value; else delete n.effort;
+          commit();
+          renderAll();
+        } },
+        h('option', { value: '', selected: !n.effort, text: own ? `Default (${own})` : `${n.provider}'s default` }),
+        ...levels.map((l) => h('option', { value: l, selected: l === n.effort, text: l })));
+        parts.push(field('Effort', effortBox, 'How long the model thinks before it answers. Higher is better on hard work '
+          + 'but uses more tokens: billed as output with an API key, and more of your plan\'s limits.'
+          + (n.provider === 'codex' ? ' Not every model has every level.' : '')));
+      }
       if (n.provider === 'openai-compatible') {
         parts.push(field('Server address', textInput('f-url', n.base_url, update((v) => { n.base_url = v.trim() || undefined; }),
           { attrs: { placeholder: 'http://localhost:1234/v1' } })));

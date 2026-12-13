@@ -157,6 +157,7 @@ Click **lead**. In the panel on the right:
 
 - **Model provider** is the program that runs this agent. The list shows which providers are ready.
 - **Model**: leave it empty for the provider's default, or pick one from the list. The empty box names the default when Legion knows it.
+- **Effort** (Claude, Codex, Gemini and Copilot agents): how long the model thinks before it answers. Leave it on the default, or pick a level. Higher is better on hard work but uses more tokens. The node then shows it, for example **codex · gpt-6.2-astra · medium effort**.
 - **Task** says what this agent does. The template's tasks already fit this tutorial, so read them but leave them as they are.
 
 ![The lead's panel: Model provider claude (ready), Model left empty for claude's default, Signs in with your subscription, and its task](docs/tutorial/step5-lead-panel.png)
@@ -420,7 +421,7 @@ A five-turn run (a lead, a builder and a tester) came to about $1.25. What bring
 
 - **Lean Claude seats (the default).** Each Claude turn is a new Claude Code session. With your own setup it loads every MCP server, skill and built-in tool you have (319 tools here) and rewrites about 18K tokens of prompt cache every turn, the largest part of its cost. A lean seat gets only `Read`, `Edit`, `Write`, `Glob`, `Grep` and `Bash` (plus any tool its `allowed_tools` name), no MCP servers or skills, and a system prompt that stays the same between turns, so the API reads it from the cache. Measured on Opus 5.5, a short turn cost $0.017 instead of $0.15 to $0.37. Set `"lean": false` on a seat for your whole Claude Code setup, or `builtin_tools` for your own list. Options an older Claude Code lacks are left out.
 - **A cheaper model where it is enough.** Per million tokens, gpt-6.2-astra costs $8 in and $40 out, gpt-6.2-sol $2 and $10; Claude Sonnet 5.5 costs half of Opus 5.5. A lead that only hands out work and reads reports rarely needs the largest model.
-- **Lower effort.** Reasoning tokens are billed as output. Codex seats default to `high`; `"effort": "medium"` or `"low"` uses fewer. Claude, Gemini and Copilot seats take `effort` too.
+- **Lower effort.** Reasoning tokens are billed as output. Codex seats default to `high`; `"effort": "medium"` or `"low"` uses fewer. Claude, Gemini and Copilot seats take `effort` too. In the graph editor, it is each agent's **Effort** box.
 - **Less history.** Each turn resends the conversation: the last `history_full_messages` messages (default 30) in full, older ones cut to 300 characters. In a 33-message run, 8 instead of 30 cut the lead's history by 39%, but the agent then sees less of what happened earlier.
 
 ## Sharing graphs
