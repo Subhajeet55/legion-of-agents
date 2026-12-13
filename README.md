@@ -55,7 +55,7 @@ By default each run gets a new empty folder. To have the agents work on a projec
 
 ## In VS Code
 
-The extension in [`vscode/`](vscode) puts the same thing in the editor:
+The extension in [`vscode/`](https://github.com/Subhajeet55/legion-of-agents/tree/main/vscode) puts the same thing in the editor:
 
 - A **Runs** view in the activity bar lists your runs, with what each one is doing.
 - **Legion: Start a Run** asks for the goal, the models (your saved team, or pick them seat by seat), the folder (the open project, or a new empty one) and a check command.
@@ -345,7 +345,7 @@ cd vscode && node test/run-integration.js # the extension inside a real VS Code 
 
 The tests use fake chat servers and never call a real model.
 
-The CI workflow (`.github/workflows/ci.yml`) runs all three on Linux and Windows and the CLI tests on macOS, and builds both packages. See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
+The CI workflow (`.github/workflows/ci.yml`) runs all three on Linux and Windows and the CLI tests on macOS, and builds both packages. See [CONTRIBUTING.md](https://github.com/Subhajeet55/legion-of-agents/blob/main/CONTRIBUTING.md) and [SECURITY.md](https://github.com/Subhajeet55/legion-of-agents/blob/main/SECURITY.md).
 
 ## Status
 
@@ -357,4 +357,4 @@ Tested on Windows 11 with Python 3.10. macOS and Linux should work (the code han
 
 ## License
 
-Apache License 2.0: see [LICENSE](LICENSE). You may use, change and share Legion of Agents, including in commercial work, as long as you keep the license and copyright notices. The license gives no right to use the name "Legion of Agents" for your own versions.
+Apache License 2.0: see [LICENSE](https://github.com/Subhajeet55/legion-of-agents/blob/main/LICENSE). You may use, change and share Legion of Agents, including in commercial work, as long as you keep the license and copyright notices. The license gives no right to use the name "Legion of Agents" for your own versions.
