@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.1 (not released yet)
+
+- VS Code no longer underlines **Combine** nodes as an error in a graph file. It also describes the newer settings there: `job`, `access`, `effort`, `lean` and `level`.
+- A shorter README with a demo. The details moved to pages in `docs/`.
+
 ## 0.1.0 (2026-12-17)
 
 The first version, under the name Legion of Agents (it was called orchestra while it was being built).
