@@ -13,7 +13,7 @@ cd D:\legion-test
 
 | Run | Expect |
 |---|---|
-| `legion --version` | `legion 0.1.0` |
+| `legion --version` | `legion 0.1.1` |
 | `legion providers` | claude, codex and gemini **ready**; ollama running; openrouter **no key** |
 | `legion auth` | the three subscriptions ready, no API keys saved, GitHub signed in through `gh` |
 | `legion team` | your saved team: gemini plans, claude builds, codex reviews |

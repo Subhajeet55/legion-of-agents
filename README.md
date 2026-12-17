@@ -39,7 +39,7 @@ It is not on the Marketplace yet. Get the `.vsix` file in one of two ways:
   npx @vscode/vsce@3 package --no-dependencies
   ```
 
-Then install it: in VS Code, open the **Extensions** view (Ctrl+Shift+X), click **…** at the top of the view, choose **Install from VSIX…**, and pick the file. Or, in a terminal: `code --install-extension legion-of-agents-0.1.0.vsix`.
+Then install it: in VS Code, open the **Extensions** view (Ctrl+Shift+X), click **…** at the top of the view, choose **Install from VSIX…**, and pick the file. Or, in a terminal: `code --install-extension legion-of-agents-0.1.1.vsix`.
 
 The extension runs the `legion` command, so install that first. If VS Code cannot find `legion` on your PATH, the extension tries `python -m legion_of_agents`. The `legion.command` setting overrides both. To work on the extension itself, open the `vscode` folder in VS Code and press F5 to run it in a development window.
 
