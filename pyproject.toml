@@ -6,15 +6,16 @@ build-backend = "setuptools.build_meta"
 # "legion" on PyPI is an unrelated project, so the package is legion-of-agents; the command is `legion`.
 name = "legion-of-agents"
 dynamic = ["version"]
-description = "Let Claude, Codex, Gemini and open models work together on one goal, with no human relaying messages."
+description = "Let Claude, Codex, Gemini, GitHub Copilot and open models work together on one goal, with no human relaying messages."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 authors = [{ name = "Subhajeet Das" }]
 dependencies = []
-keywords = ["llm", "multi-agent", "claude", "codex", "gemini", "ollama", "openrouter", "orchestration", "cli"]
+keywords = ["llm", "multi-agent", "claude", "codex", "gemini", "copilot", "ollama", "openrouter", "orchestration", "cli"]
 classifiers = [
+    "Development Status :: 4 - Beta",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",

@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 (not released yet)
+## 0.1.0 (2026-12-17)
 
 The first version, under the name Legion of Agents (it was called orchestra while it was being built).
 

@@ -104,7 +104,7 @@ async function requireCli() {
   const cmd = await findCli();
   if (cmd) return cmd;
   const choice = await vscode.window.showErrorMessage(
-    'Legion: the legion command-line tool was not found. Install it (pip install . in the Legion of Agents folder), '
+    'Legion: the legion command-line tool was not found. Install it with: pip install legion-of-agents, '
     + 'or tell the extension how to run it in the "legion.command" setting.', 'Open Settings');
   if (choice) vscode.commands.executeCommand('workbench.action.openSettings', 'legion.command');
   throw new Cancelled();
