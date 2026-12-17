@@ -1,0 +1,87 @@
+{
+  "legion_graph": 1,
+  "name": "Mobile app team",
+  "description": "Designs the screens of a phone app, builds them with Expo and React Native, and tests them.",
+  "settings": {
+    "max_turns": 16,
+    "max_parallel": 3
+  },
+  "nodes": [
+    {
+      "id": "human",
+      "type": "human",
+      "x": 40,
+      "y": 148
+    },
+    {
+      "id": "designer",
+      "type": "agent",
+      "job": "lead",
+      "task": "Product designer and lead. Turn the goal into a short plan: who the app is for, each screen with what it shows and does, how the screens connect, what data is kept and where, and what happens offline and on errors. Set the colours, type and spacing. End with acceptance criteria that can each be checked. Use Expo and React Native unless the project already uses something else. Do not do the team's work yourself.",
+      "context": "inputs",
+      "tools": [
+        "https://github.com/expo/skills/tree/c97d6a84c8aac50ce6ba7a61749bccdacfdbfe60/plugins/expo/skills/expo-design-system",
+        "https://github.com/expo/skills/tree/c97d6a84c8aac50ce6ba7a61749bccdacfdbfe60/plugins/expo/skills/expo-project-structure"
+      ],
+      "x": 230,
+      "y": 120
+    },
+    {
+      "id": "developer",
+      "type": "agent",
+      "job": "frontend",
+      "task": "Mobile developer. Build the app the plan describes, screen by screen, for iOS and Android. Use native controls, handle loading, empty, error and offline states, and ask for a permission only when it is needed. Keep it starting without errors, and run the type checker and the tests before you hand it on.",
+      "context": "inputs",
+      "tools": [
+        "https://github.com/expo/skills/tree/c97d6a84c8aac50ce6ba7a61749bccdacfdbfe60/plugins/expo/skills/expo-native-ui",
+        "https://github.com/expo/skills/tree/c97d6a84c8aac50ce6ba7a61749bccdacfdbfe60/plugins/expo/skills/expo-router",
+        "https://github.com/expo/skills/tree/c97d6a84c8aac50ce6ba7a61749bccdacfdbfe60/plugins/expo/skills/expo-data-fetching"
+      ],
+      "x": 500,
+      "y": 120
+    },
+    {
+      "id": "tester",
+      "type": "agent",
+      "job": "tester",
+      "task": "Mobile tester. Check the app against every acceptance criterion. Run the type checker and the tests, add the tests that are missing, and use the app: its web version, or a simulator if this computer has one. Check long text, small screens, the back button, no network, and screen reader labels. Say what you could not test here. Do not fix the app's code; list each problem with the steps to see it.",
+      "context": "full",
+      "tools": [
+        "https://github.com/addyosmani/agent-skills/tree/57d90c8b288b6d87787e6451f24af6e095ef4488/skills/accessibility-engineering",
+        "https://github.com/microsoft/playwright-cli/tree/d959ce0253a77c2d3762a7d723991c27b42911b4/skills/playwright-cli"
+      ],
+      "x": 840,
+      "y": 120
+    },
+    {
+      "id": "output",
+      "type": "output",
+      "x": 1160,
+      "y": 146
+    }
+  ],
+  "edges": [
+    {
+      "from": "human",
+      "to": "designer"
+    },
+    {
+      "from": "designer",
+      "to": "developer"
+    },
+    {
+      "from": "developer",
+      "to": "tester"
+    },
+    {
+      "from": "tester",
+      "to": "developer",
+      "label": "changes needed"
+    },
+    {
+      "from": "tester",
+      "to": "output",
+      "label": "approved"
+    }
+  ]
+}

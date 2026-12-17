@@ -224,6 +224,24 @@ exports.run = async function run() {
       await entry.document.save();
     }],
 
+    ['New Graph makes a ready-made team, and the editor switches its models to the other level', async () => {
+      const file = path.join(project, 'team.legion.json');
+      await vscode.commands.executeCommand('legion.newGraph', { template: 'software-team:best', file });
+      const entry = await waitFor(() => api.graphEditors.get(vscode.Uri.file(file).toString()), 30000, 'the graph editor to open');
+      const read = () => JSON.parse(entry.document.getText());
+      assert.strictEqual(read().level, 'best');
+      assert.deepStrictEqual(read().nodes.filter((n) => n.type === 'agent').map((n) => n.id), ['lead', 'frontend', 'backend', 'qa', 'reviewer']);
+      const problems = await waitFor(() => entry.problems, 30000, 'the graph check');
+      assert.deepStrictEqual(problems.errors, []);
+      const before = entry.document.getText();
+      const tasks = read().nodes.map((n) => n.task);
+      await entry.receive({ type: 'level', level: 'saver' });
+      assert.strictEqual(read().level, 'saver');
+      assert.deepStrictEqual(read().nodes.map((n) => n.task), tasks, 'the switch changed more than the models');
+      await vscode.commands.executeCommand('undo');
+      await waitFor(() => entry.document.getText() === before, 5000, 'undo to bring the models back');
+    }],
+
     ['API keys are saved through stdin, listed without their values, and removed', async () => {
       const saved = await vscode.commands.executeCommand('legion.saveKey', { name: 'openrouter', value: 'sk-or-v1-integration' });
       assert.ok(saved && saved.saved, 'the key was not saved (see the error message)');

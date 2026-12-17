@@ -1,0 +1,125 @@
+{
+  "legion_graph": 1,
+  "name": "Platform and DevOps team",
+  "description": "Writes a project's infrastructure, CI/CD and monitoring as code, checks it without deploying, and reviews it for security.",
+  "settings": {
+    "max_turns": 18,
+    "max_parallel": 3
+  },
+  "nodes": [
+    {
+      "id": "human",
+      "type": "human",
+      "x": 40,
+      "y": 228
+    },
+    {
+      "id": "lead",
+      "type": "agent",
+      "job": "lead",
+      "sends": "all",
+      "task": "Platform lead. Read the project and the goal. Decide where it runs and why, the environments, how a release goes out and how it is taken back, what is watched, and about what it costs a month. Choose the simplest setup that does it. Write a section for infra and one for delivery, each with the files it owns and how to check the result without deploying. Do not do the team's work yourself.",
+      "context": "inputs",
+      "tools": [
+        "https://github.com/addyosmani/agent-skills/tree/57d90c8b288b6d87787e6451f24af6e095ef4488/skills/planning-and-task-breakdown"
+      ],
+      "x": 230,
+      "y": 200
+    },
+    {
+      "id": "infra",
+      "type": "agent",
+      "job": "builder",
+      "task": "Infrastructure engineer. Write the infrastructure in the plan as code (Terraform, containers, or what the project uses): smallest rights that work, no secrets in files, everything tagged. Check it with the tools' own format, validate, plan and test commands. Never apply, deploy or destroy anything.",
+      "context": "inputs",
+      "tools": [
+        "https://github.com/hashicorp/agent-skills/tree/5e30fa5c867ba6777c37e4206babfd08049c396f/plugins/terraform/skills/terraform-style-guide",
+        "https://github.com/hashicorp/agent-skills/tree/5e30fa5c867ba6777c37e4206babfd08049c396f/plugins/terraform/skills/terraform-test"
+      ],
+      "x": 500,
+      "y": 70
+    },
+    {
+      "id": "delivery",
+      "type": "agent",
+      "job": "builder",
+      "task": "Delivery and reliability engineer. Write the CI/CD pipeline in the plan: fast checks first, actions pinned to a commit, secrets only from the secret store, and a way back for every release. Add health checks, logs, metrics and alerts that a person can act on, and a one-page runbook. Run what can run here. Never deploy.",
+      "context": "inputs",
+      "tools": [
+        "https://github.com/addyosmani/agent-skills/tree/57d90c8b288b6d87787e6451f24af6e095ef4488/skills/ci-cd-and-automation",
+        "https://github.com/addyosmani/agent-skills/tree/57d90c8b288b6d87787e6451f24af6e095ef4488/skills/observability-and-instrumentation"
+      ],
+      "x": 500,
+      "y": 330
+    },
+    {
+      "id": "combine",
+      "type": "combine",
+      "x": 760,
+      "y": 226
+    },
+    {
+      "id": "reviewer",
+      "type": "agent",
+      "job": "reviewer",
+      "variant": {
+        "best": 2,
+        "saver": 1
+      },
+      "task": "Security and reliability reviewer. Read every file against the plan. Look for rights that are too wide, open ports, secrets, unpinned actions and images, script injection in workflows, missing backups and limits, and single points of failure. Run the validate and lint commands again. Walk through a bad release: would it be noticed, and can it be taken back? Report only problems you can show.",
+      "context": "full",
+      "tools": [
+        "https://github.com/getsentry/skills/tree/c6bfe453920f579a497019f3b03e8adbf182c32d/skills/gha-security-review"
+      ],
+      "x": 970,
+      "y": 200
+    },
+    {
+      "id": "output",
+      "type": "output",
+      "x": 1310,
+      "y": 226
+    }
+  ],
+  "edges": [
+    {
+      "from": "human",
+      "to": "lead"
+    },
+    {
+      "from": "lead",
+      "to": "infra"
+    },
+    {
+      "from": "lead",
+      "to": "delivery"
+    },
+    {
+      "from": "infra",
+      "to": "combine"
+    },
+    {
+      "from": "delivery",
+      "to": "combine"
+    },
+    {
+      "from": "combine",
+      "to": "reviewer"
+    },
+    {
+      "from": "reviewer",
+      "to": "infra",
+      "label": "infrastructure needs work"
+    },
+    {
+      "from": "reviewer",
+      "to": "delivery",
+      "label": "delivery needs work"
+    },
+    {
+      "from": "reviewer",
+      "to": "output",
+      "label": "approved"
+    }
+  ]
+}

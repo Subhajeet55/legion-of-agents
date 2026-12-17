@@ -1,0 +1,105 @@
+{
+  "legion_graph": 1,
+  "name": "Machine learning team",
+  "description": "Turns data into a trained model: frames the problem, prepares the data, trains, and has the result checked independently.",
+  "settings": {
+    "max_turns": 18,
+    "max_parallel": 3
+  },
+  "nodes": [
+    {
+      "id": "human",
+      "type": "human",
+      "x": 40,
+      "y": 148
+    },
+    {
+      "id": "lead",
+      "type": "agent",
+      "job": "lead",
+      "task": "Data science lead. Look at the goal and the data. Decide what exactly is predicted, the metric that decides, the simplest baseline to beat, and how the data is split so that nothing from the test set can leak into training (by time or by group where rows are related). Write the plan for data and modeler, and what result would be good enough to stop. Do not do the team's work yourself.",
+      "context": "inputs",
+      "x": 230,
+      "y": 120
+    },
+    {
+      "id": "data",
+      "type": "agent",
+      "job": "data",
+      "task": "Data engineer. Prepare the data as the plan says, in a script that can be run again: load, check, clean, and split. Keep the raw data as it is. Report the number of rows at every step, missing and repeated values, the balance of the target, and anything that looks wrong. Put the test set aside, and say that nobody may tune on it.",
+      "context": "inputs",
+      "tools": [
+        "https://github.com/K-Dense-AI/scientific-agent-skills/tree/157fc7be3a4b6784821be0b58fa19d69b26990e0/skills/exploratory-data-analysis",
+        "https://github.com/huggingface/skills/tree/a36995947892afcd42e27f168c9d9962f54ff273/skills/huggingface-datasets"
+      ],
+      "x": 500,
+      "y": 120
+    },
+    {
+      "id": "modeler",
+      "type": "agent",
+      "job": "ml",
+      "task": "Machine learning engineer. Train the baseline first, then better models, changing one thing at a time. Choose with validation data only. Keep a table of every experiment on this computer: what changed, the score, and its spread over folds or seeds. Upload no data, models or scores unless the goal asks for it. Fix the random seeds. Save the final model and one command that trains it and one that uses it. If it needs a GPU this computer does not have, get a small version working first, then ask before renting one.",
+      "context": "inputs",
+      "tools": [
+        "https://github.com/K-Dense-AI/scientific-agent-skills/tree/157fc7be3a4b6784821be0b58fa19d69b26990e0/skills/scikit-learn",
+        "https://github.com/huggingface/skills/tree/a36995947892afcd42e27f168c9d9962f54ff273/skills/trl-training",
+        "https://github.com/huggingface/skills/tree/a36995947892afcd42e27f168c9d9962f54ff273/skills/huggingface-trackio"
+      ],
+      "x": 770,
+      "y": 120
+    },
+    {
+      "id": "evaluator",
+      "type": "agent",
+      "job": "checker",
+      "variant": 2,
+      "task": "Independent evaluator. Do not trust the reported score: load the saved model, score it on the test set with code you write yourself, and compare. Look for leaks between training and test data, for a baseline that does as well, and for groups where it fails. Give the score with its uncertainty. Approve only a result you reproduced, with a short summary of what the model can and cannot do.",
+      "context": "full",
+      "tools": [
+        "https://github.com/K-Dense-AI/scientific-agent-skills/tree/157fc7be3a4b6784821be0b58fa19d69b26990e0/skills/statistical-analysis"
+      ],
+      "x": 1120,
+      "y": 120
+    },
+    {
+      "id": "output",
+      "type": "output",
+      "x": 1460,
+      "y": 146
+    }
+  ],
+  "edges": [
+    {
+      "from": "human",
+      "to": "lead"
+    },
+    {
+      "from": "lead",
+      "to": "data"
+    },
+    {
+      "from": "data",
+      "to": "modeler"
+    },
+    {
+      "from": "modeler",
+      "to": "evaluator"
+    },
+    {
+      "from": "evaluator",
+      "to": "data",
+      "label": "data needs work"
+    },
+    {
+      "from": "evaluator",
+      "to": "modeler",
+      "label": "model needs work"
+    },
+    {
+      "from": "evaluator",
+      "to": "output",
+      "label": "approved"
+    }
+  ]
+}

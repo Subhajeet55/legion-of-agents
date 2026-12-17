@@ -1,0 +1,150 @@
+{
+  "legion_graph": 1,
+  "name": "Software team",
+  "description": "Plans a feature or an app, builds its frontend and backend at the same time, tests it in a browser and reviews it.",
+  "settings": {
+    "max_turns": 24,
+    "max_parallel": 3
+  },
+  "nodes": [
+    {
+      "id": "human",
+      "type": "human",
+      "x": 40,
+      "y": 228
+    },
+    {
+      "id": "lead",
+      "type": "agent",
+      "job": "lead",
+      "sends": "all",
+      "task": "Tech lead. Read the goal and the code that is already there. Choose the smallest design that meets the goal, then write the plan the team builds from:\n1. What a user will be able to do, as acceptance criteria that can each be checked.\n2. The contract between frontend and backend: routes, request and response shapes, errors.\n3. A section for frontend and a section for backend, each with the files it owns. No file belongs to both.\nIf the goal needs only one of them, tell the other that there is nothing to do. Do not do the team's work yourself.",
+      "context": "inputs",
+      "tools": [
+        "https://github.com/addyosmani/agent-skills/tree/57d90c8b288b6d87787e6451f24af6e095ef4488/skills/planning-and-task-breakdown"
+      ],
+      "x": 230,
+      "y": 200
+    },
+    {
+      "id": "frontend",
+      "type": "agent",
+      "job": "frontend",
+      "task": "Frontend engineer. Build the user interface in the lead's plan, against its contract, in the files it gives you. Use the project's own design system if it has one. Cover loading, empty and error states, the keyboard and small screens. Open it in a browser and look at it before you hand it on. If the plan has nothing for you, say so and change nothing. When a fix is asked for, fix exactly that.",
+      "context": "inputs",
+      "tools": [
+        "https://github.com/anthropics/skills/tree/c82f95bc9d46711013adb11f692bcd915f559ce0/skills/frontend-design",
+        "https://github.com/vercel-labs/agent-skills/tree/18e8440f8e9eebe072fe1617bf19af957e942a97/skills/react-best-practices"
+      ],
+      "x": 500,
+      "y": 70
+    },
+    {
+      "id": "backend",
+      "type": "agent",
+      "job": "builder",
+      "task": "Backend engineer. Build the data model, the API and the logic in the lead's plan, exactly to its contract, in the files it gives you. Validate input, check permissions, and return clear errors. Write tests for the logic and run them. If the plan has nothing for you, say so and change nothing. When a fix is asked for, fix exactly that.",
+      "context": "inputs",
+      "tools": [
+        "https://github.com/addyosmani/agent-skills/tree/57d90c8b288b6d87787e6451f24af6e095ef4488/skills/api-and-interface-design",
+        "https://github.com/supabase/agent-skills/tree/c9be0e931b7930f7d02126d04774d904c381e7d7/skills/supabase-postgres-best-practices"
+      ],
+      "x": 500,
+      "y": 330
+    },
+    {
+      "id": "combine",
+      "type": "combine",
+      "x": 760,
+      "y": 226
+    },
+    {
+      "id": "qa",
+      "type": "agent",
+      "job": "tester",
+      "task": "QA engineer. Check the work against each of the lead's acceptance criteria, as a user would: start it, use it in a real browser if it has a screen, and try wrong input and edge cases. Run the test suite, and add automated tests for what has none. Do not fix the product's code. If something fails, send it to the side that has to fix it, with the exact steps, what you expected and what happened. If both sides have failures, send the more serious one first. If everything passes, send it to the reviewer with a list of what you checked.",
+      "context": "full",
+      "tools": [
+        "https://github.com/microsoft/playwright-cli/tree/d959ce0253a77c2d3762a7d723991c27b42911b4/skills/playwright-cli",
+        "https://github.com/anthropics/skills/tree/c82f95bc9d46711013adb11f692bcd915f559ce0/skills/webapp-testing"
+      ],
+      "x": 970,
+      "y": 200
+    },
+    {
+      "id": "reviewer",
+      "type": "agent",
+      "job": "reviewer",
+      "task": "Code reviewer. Read every change against the goal and the lead's plan. Look for bugs, security holes (input, permissions, secrets), lost data, missing error handling and needless complexity. Report only problems you can show, with file names, line numbers and what goes wrong. Approve when nothing serious is left; mention small points without blocking on them.",
+      "context": "full",
+      "tools": [
+        "https://github.com/addyosmani/agent-skills/tree/57d90c8b288b6d87787e6451f24af6e095ef4488/skills/code-review-and-quality",
+        "https://github.com/semgrep/skills/tree/68177b8830f96cd9d10dacbb14dde2566360503d/skills/code-security"
+      ],
+      "x": 1310,
+      "y": 200
+    },
+    {
+      "id": "output",
+      "type": "output",
+      "x": 1640,
+      "y": 226
+    }
+  ],
+  "edges": [
+    {
+      "from": "human",
+      "to": "lead"
+    },
+    {
+      "from": "lead",
+      "to": "frontend"
+    },
+    {
+      "from": "lead",
+      "to": "backend"
+    },
+    {
+      "from": "frontend",
+      "to": "combine"
+    },
+    {
+      "from": "backend",
+      "to": "combine"
+    },
+    {
+      "from": "combine",
+      "to": "qa"
+    },
+    {
+      "from": "qa",
+      "to": "frontend",
+      "label": "frontend needs work"
+    },
+    {
+      "from": "qa",
+      "to": "backend",
+      "label": "backend needs work"
+    },
+    {
+      "from": "qa",
+      "to": "reviewer",
+      "label": "ready for review"
+    },
+    {
+      "from": "reviewer",
+      "to": "frontend",
+      "label": "frontend needs work"
+    },
+    {
+      "from": "reviewer",
+      "to": "backend",
+      "label": "backend needs work"
+    },
+    {
+      "from": "reviewer",
+      "to": "output",
+      "label": "approved"
+    }
+  ]
+}

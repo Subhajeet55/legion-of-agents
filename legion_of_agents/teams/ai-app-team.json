@@ -1,0 +1,124 @@
+{
+  "legion_graph": 1,
+  "name": "AI app team",
+  "description": "Builds an app on a language model (a chatbot, search over documents, an agent) together with tests that measure its answers.",
+  "settings": {
+    "max_turns": 18,
+    "max_parallel": 3
+  },
+  "nodes": [
+    {
+      "id": "human",
+      "type": "human",
+      "x": 40,
+      "y": 228
+    },
+    {
+      "id": "architect",
+      "type": "agent",
+      "job": "lead",
+      "sends": "all",
+      "task": "AI architect. Write the specification both others work from: what the app does for its user, 5 to 10 example inputs with a good answer for each, which model it calls and why, what it looks up or which tools it may use, what it does when the model is wrong, slow or refuses, and limits on cost and time per request. Set the quality bar as numbers that can be measured. Check current model names and prices on the provider's own pages. Say which files belong to builder and which to evaluator. Do not do the team's work yourself.",
+      "context": "inputs",
+      "tools": [
+        "https://github.com/addyosmani/agent-skills/tree/57d90c8b288b6d87787e6451f24af6e095ef4488/skills/planning-and-task-breakdown"
+      ],
+      "x": 230,
+      "y": 200
+    },
+    {
+      "id": "builder",
+      "type": "agent",
+      "job": "builder",
+      "task": "AI engineer. Build the app in the specification. Keep prompts in their own files, validate what the model returns, handle timeouts, retries and refusals, and log what each call cost. Read keys from environment variables, never from the code. Give it a way to run without a key, with recorded or fake answers, so it can be tested for free.",
+      "context": "inputs",
+      "tools": [
+        "https://github.com/anthropics/skills/tree/c82f95bc9d46711013adb11f692bcd915f559ce0/skills/mcp-builder"
+      ],
+      "x": 500,
+      "y": 70
+    },
+    {
+      "id": "evaluator",
+      "type": "agent",
+      "job": "checker",
+      "variant": {
+        "best": 1,
+        "saver": 3
+      },
+      "task": "Evaluation engineer. Build the evaluation from the specification, not from the builder's code: 20 to 50 cases that cover normal use, edge cases, questions it should decline, and attempts to misuse it. Check with code wherever a rule can decide; use a model as judge only where it cannot, with a pass or fail question about one thing. One command must run it all and print the pass rate and the failures.",
+      "context": "inputs",
+      "tools": [
+        "https://github.com/hamelsmu/evals-skills/tree/22418da2bfb159f28a1b0dcf64e969e14ae56c99/skills/evaluate-rag",
+        "https://github.com/hamelsmu/evals-skills/tree/22418da2bfb159f28a1b0dcf64e969e14ae56c99/skills/write-judge-prompt"
+      ],
+      "x": 500,
+      "y": 330
+    },
+    {
+      "id": "combine",
+      "type": "combine",
+      "x": 760,
+      "y": 226
+    },
+    {
+      "id": "reviewer",
+      "type": "agent",
+      "job": "reviewer",
+      "task": "Reviewer for quality and safety. Run the app and its evaluation, and compare the numbers with the quality bar. Read the failures: is the app wrong, or the test? Attack the app: instructions hidden in documents and tool results, requests for its prompt or other users' data, and tools with more rights than they need. Approve only when the bar is met and no serious hole is left. Say which results came from fake answers.",
+      "context": "full",
+      "tools": [
+        "https://github.com/semgrep/skills/tree/68177b8830f96cd9d10dacbb14dde2566360503d/skills/llm-security"
+      ],
+      "x": 970,
+      "y": 200
+    },
+    {
+      "id": "output",
+      "type": "output",
+      "x": 1310,
+      "y": 226
+    }
+  ],
+  "edges": [
+    {
+      "from": "human",
+      "to": "architect"
+    },
+    {
+      "from": "architect",
+      "to": "builder"
+    },
+    {
+      "from": "architect",
+      "to": "evaluator"
+    },
+    {
+      "from": "builder",
+      "to": "combine"
+    },
+    {
+      "from": "evaluator",
+      "to": "combine"
+    },
+    {
+      "from": "combine",
+      "to": "reviewer"
+    },
+    {
+      "from": "reviewer",
+      "to": "builder",
+      "label": "app needs work"
+    },
+    {
+      "from": "reviewer",
+      "to": "evaluator",
+      "label": "evaluation needs work"
+    },
+    {
+      "from": "reviewer",
+      "to": "output",
+      "label": "approved"
+    }
+  ]
+}

@@ -1,0 +1,83 @@
+{
+  "legion_graph": 1,
+  "name": "Bug fix team",
+  "description": "Reproduces a bug with a failing test, finds its cause, fixes it, and has a different model check the fix.",
+  "settings": {
+    "max_turns": 14,
+    "max_parallel": 3
+  },
+  "nodes": [
+    {
+      "id": "human",
+      "type": "human",
+      "x": 40,
+      "y": 148
+    },
+    {
+      "id": "investigator",
+      "type": "agent",
+      "job": "reviewer",
+      "task": "Bug investigator. Reproduce the bug first, then write the smallest automated test that fails because of it. Find the root cause: follow the bad value back to where it starts, and say why it happens, with file names and line numbers. Look for other places with the same mistake. Do not fix it. If you cannot reproduce it, say what you tried and what you need to know, with status \"stuck\".",
+      "context": "inputs",
+      "tools": [
+        "https://github.com/obra/superpowers/tree/522986dabe61efd8bee711a6ffe30df679cf6195/skills/systematic-debugging"
+      ],
+      "x": 230,
+      "y": 120
+    },
+    {
+      "id": "fixer",
+      "type": "agent",
+      "job": "builder",
+      "task": "Engineer. Fix the root cause the investigator found, with the smallest change that does it. Do not weaken or skip the failing test. Run it and the whole test suite before you hand it on.",
+      "context": "inputs",
+      "tools": [
+        "https://github.com/obra/superpowers/tree/522986dabe61efd8bee711a6ffe30df679cf6195/skills/test-driven-development"
+      ],
+      "x": 500,
+      "y": 120
+    },
+    {
+      "id": "verifier",
+      "type": "agent",
+      "job": "tester",
+      "task": "Verifier. Check the fix yourself: run the new test without the fix (it must fail) and with it (it must pass), run the whole suite, and repeat the steps that showed the bug. Read the change and look for what it could break. Put the fix back if you took it out. Approve only what you checked.",
+      "context": "full",
+      "tools": [
+        "https://github.com/addyosmani/agent-skills/tree/57d90c8b288b6d87787e6451f24af6e095ef4488/skills/code-review-and-quality"
+      ],
+      "x": 840,
+      "y": 120
+    },
+    {
+      "id": "output",
+      "type": "output",
+      "x": 1160,
+      "y": 146
+    }
+  ],
+  "edges": [
+    {
+      "from": "human",
+      "to": "investigator"
+    },
+    {
+      "from": "investigator",
+      "to": "fixer"
+    },
+    {
+      "from": "fixer",
+      "to": "verifier"
+    },
+    {
+      "from": "verifier",
+      "to": "fixer",
+      "label": "changes needed"
+    },
+    {
+      "from": "verifier",
+      "to": "output",
+      "label": "approved"
+    }
+  ]
+}

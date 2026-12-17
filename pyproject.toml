@@ -42,4 +42,4 @@ version = { attr = "legion_of_agents.__version__" }
 include = ["legion_of_agents*"]
 
 [tool.setuptools.package-data]
-legion_of_agents = ["roles/*.md", "templates/*.json"]
+legion_of_agents = ["roles/*.md", "templates/*.json", "teams/*.json"]

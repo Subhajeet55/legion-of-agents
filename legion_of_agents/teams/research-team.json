@@ -1,0 +1,149 @@
+{
+  "legion_graph": 1,
+  "name": "Research team",
+  "description": "Answers a technical question from papers, documentation and code: three researchers at once, one report, every claim checked.",
+  "settings": {
+    "max_turns": 16,
+    "max_parallel": 3
+  },
+  "nodes": [
+    {
+      "id": "human",
+      "type": "human",
+      "x": 40,
+      "y": 288
+    },
+    {
+      "id": "lead",
+      "type": "agent",
+      "job": "lead",
+      "sends": "all",
+      "task": "Research lead. Split the question into three parts that do not overlap and together answer it. For each of researcher-1, researcher-2 and researcher-3 write the exact question, what a good answer contains, where to look first, and what to leave to the others. Say how recent the sources must be. Do not do the team's work yourself.",
+      "context": "inputs",
+      "x": 230,
+      "y": 260
+    },
+    {
+      "id": "researcher-1",
+      "type": "agent",
+      "job": "researcher",
+      "task": "Researcher. Answer the part of the question the lead gave to researcher-1, and only that. Go to primary sources: papers, official documentation, source code, published data. Open every source you use. Write your notes to notes/researcher-1.md: each finding in one or two sentences with its link, its date, and how sure you are. Note where sources disagree and what you could not find. Do not fill gaps with guesses.",
+      "context": "inputs",
+      "tools": [
+        "https://github.com/K-Dense-AI/scientific-agent-skills/tree/157fc7be3a4b6784821be0b58fa19d69b26990e0/skills/paper-lookup"
+      ],
+      "x": 500,
+      "y": 60
+    },
+    {
+      "id": "researcher-2",
+      "type": "agent",
+      "job": "researcher",
+      "variant": 2,
+      "task": "Researcher. Answer the part of the question the lead gave to researcher-2, and only that. Go to primary sources: papers, official documentation, source code, published data. Open every source you use. Write your notes to notes/researcher-2.md: each finding in one or two sentences with its link, its date, and how sure you are. Note where sources disagree and what you could not find. Do not fill gaps with guesses.",
+      "context": "inputs",
+      "tools": [
+        "https://github.com/K-Dense-AI/scientific-agent-skills/tree/157fc7be3a4b6784821be0b58fa19d69b26990e0/skills/paper-lookup"
+      ],
+      "x": 500,
+      "y": 260
+    },
+    {
+      "id": "researcher-3",
+      "type": "agent",
+      "job": "researcher",
+      "variant": 3,
+      "task": "Researcher. Answer the part of the question the lead gave to researcher-3, and only that. Go to primary sources: papers, official documentation, source code, published data. Open every source you use. Write your notes to notes/researcher-3.md: each finding in one or two sentences with its link, its date, and how sure you are. Note where sources disagree and what you could not find. Do not fill gaps with guesses.",
+      "context": "inputs",
+      "tools": [
+        "https://github.com/K-Dense-AI/scientific-agent-skills/tree/157fc7be3a4b6784821be0b58fa19d69b26990e0/skills/paper-lookup"
+      ],
+      "x": 500,
+      "y": 460
+    },
+    {
+      "id": "combine",
+      "type": "combine",
+      "x": 760,
+      "y": 286
+    },
+    {
+      "id": "writer",
+      "type": "agent",
+      "job": "writer",
+      "task": "Writer. Write the report from the three sets of notes, in report.md. Start with the answer, then the reasons, then what is still open. Link the source at each claim. Where sources disagree, say so and say which you trust more and why. Use plain words, and leave out what does not help the reader. Add nothing that is not in the notes.",
+      "context": "inputs",
+      "tools": [
+        "https://github.com/K-Dense-AI/scientific-agent-skills/tree/157fc7be3a4b6784821be0b58fa19d69b26990e0/skills/scientific-writing"
+      ],
+      "x": 970,
+      "y": 260
+    },
+    {
+      "id": "checker",
+      "type": "agent",
+      "job": "checker",
+      "task": "Fact checker. Open the source of every important claim in report.md and check that it says what the report says. Check numbers, dates and names exactly. Look for claims with no source, one source used as if it were several, and missing evidence against the conclusion. List each problem with the line and what the source really says. Approve only what you checked.",
+      "context": "full",
+      "tools": [
+        "https://github.com/K-Dense-AI/scientific-agent-skills/tree/157fc7be3a4b6784821be0b58fa19d69b26990e0/skills/citation-management"
+      ],
+      "x": 1310,
+      "y": 260
+    },
+    {
+      "id": "output",
+      "type": "output",
+      "x": 1640,
+      "y": 286
+    }
+  ],
+  "edges": [
+    {
+      "from": "human",
+      "to": "lead"
+    },
+    {
+      "from": "lead",
+      "to": "researcher-1"
+    },
+    {
+      "from": "lead",
+      "to": "researcher-2"
+    },
+    {
+      "from": "lead",
+      "to": "researcher-3"
+    },
+    {
+      "from": "researcher-1",
+      "to": "combine"
+    },
+    {
+      "from": "researcher-2",
+      "to": "combine"
+    },
+    {
+      "from": "researcher-3",
+      "to": "combine"
+    },
+    {
+      "from": "combine",
+      "to": "writer"
+    },
+    {
+      "from": "writer",
+      "to": "checker"
+    },
+    {
+      "from": "checker",
+      "to": "writer",
+      "label": "changes needed"
+    },
+    {
+      "from": "checker",
+      "to": "output",
+      "label": "approved"
+    }
+  ]
+}

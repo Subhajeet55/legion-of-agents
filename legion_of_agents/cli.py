@@ -5,7 +5,7 @@ import sys
 
 from pathlib import Path
 
-from . import __version__, core, graph, keystore, providers, share, tools
+from . import __version__, core, graph, keystore, presets, providers, share, tools
 from .util import (HUMAN, SYSTEM, ask, bold, config_path, dim, green, home, read_json, red, write_atomic,
                    yellow)
 
@@ -364,22 +364,47 @@ def graph_base(ref, base=None):
     return Path(ref).resolve().parent if Path(ref).is_file() else Path.cwd()
 
 
-def load_graph_arg(ref):
-    """--graph: a graph file, or the name of a built-in template."""
+def load_graph_arg(ref, notes=None):
+    """--graph: a graph file, or the name of a built-in graph."""
     try:
         if Path(ref).is_file() or ref.endswith(".json"):
             return graph.load_graph(ref)
-        return graph.load_template(ref)
+        return load_built_in(ref, notes)
     except ValueError as e:
         raise SystemExit(str(e))
+
+
+def load_built_in(ref, notes=None):
+    """A template, or a ready-made team with the models this computer can use (NAME, or NAME:saver for a lower cost).
+    What had to be replaced is added to notes."""
+    name, level = presets.split_ref(ref)
+    if name:
+        g, replaced = presets.load(name, level, presets.Computer())
+        if notes is not None:
+            notes += replaced
+        return g
+    try:
+        return graph.load_template(ref)
+    except ValueError as e:
+        raise ValueError(f"{e}; or a team: {', '.join(presets.names())}")
+
+
+def print_who(g):
+    for a in presets.who(g):
+        effort = f", {a['effort']} effort" if a["effort"] else ""
+        print(f"  {bold(format(a['id'], '<20'))} {a['job']:<34} {dim(a['provider'] + ': ' + a['label'] + effort)}")
 
 
 def cmd_new_graph(args, watch_after):
     if args.seat or args.to or args.check:
         raise SystemExit("--seat, --to and --check do not apply to a graph run: the graph sets who works, "
                          "who starts and what is checked")
-    g = load_graph_arg(args.graph)
-    notes = check_models([n for n in g.get("nodes") or [] if isinstance(n, dict) and n.get("type") == "agent"], "agent",
+    replaced = []
+    g = load_graph_arg(args.graph, replaced)
+    if not getattr(args, "json", False):
+        for note in replaced:
+            print(yellow(f"note: {note}"), file=sys.stderr)
+    notes = replaced + check_models([n for n in g.get("nodes") or [] if isinstance(n, dict) and n.get("type") == "agent"], "agent",
                          quiet=getattr(args, "json", False))
     settings = {"max_turns": args.max_turns} if args.max_turns else {}
     workspace = "." if args.here else args.workspace
@@ -500,23 +525,38 @@ def cmd_tools(args):
 
 def cmd_graph(args):
     if args.graph_command == "templates":
-        items = graph.list_templates()
+        teams, items = [presets.summary(n) for n in presets.names()], graph.list_templates()
         if args.json:
-            emit([{"name": n, "description": d} for n, d in items])
+            emit([{**t, "team": True} for t in teams] + [{"name": n, "description": d, "team": False} for n, d in items])
             return
+        print("Ready-made teams (add :saver to a name for models that cost less)")
+        for t in teams:
+            print(f"  {bold(format(t['name'], '<20'))} {t['description']}")
+            print(dim(f"  {'':<20} {len(t['agents'])} agents: {', '.join(a['id'] for a in t['agents'])}"))
+        print("\nPatterns to build on")
         for name, desc in items:
             print(f"  {bold(f'{name:<20}')} {desc}")
-        print(dim("\nMake one into a file you can edit:  legion graph new <template> -o my.legion.json"))
+        print(dim("\nMake one into a file you can edit:  legion graph new software-team -o my.legion.json"))
     elif args.graph_command == "new":
+        notes = []
         try:
-            g = graph.load_template(args.template)
+            g = load_built_in(args.template, notes)
         except ValueError as e:
             raise SystemExit(str(e))
-        out = Path(args.output or f"{args.template}.legion.json")
+        out = Path(args.output or f"{args.template.partition(':')[0]}.legion.json")
         if out.exists() and not args.force:
             raise SystemExit(f"{out} already exists (add --force to replace it)")
-        write_atomic(out, json.dumps(g, indent=2) + "\n")
-        print(f"wrote {out}. Edit it, or open it in VS Code, then:  legion start \"goal\" --graph {out}")
+        write_atomic(out, json.dumps(g, indent=2, ensure_ascii=False) + "\n")
+        show_level(args, g, out, notes, f"wrote {out}. Edit it, or open it in VS Code, then:  legion start \"goal\" --graph {out}")
+    elif args.graph_command == "level":
+        path, notes = Path(args.file), []
+        try:
+            g = graph.load_graph(path)
+            notes = presets.assign(g, args.level, presets.Computer())
+        except ValueError as e:
+            raise SystemExit(str(e))
+        write_atomic(path, json.dumps(g, indent=2, ensure_ascii=False) + "\n")
+        show_level(args, g, path, notes, f"changed {path}: {presets.models()['levels'][args.level].lower()}")
     elif args.graph_command == "share":
         cmd_share(args)
     elif args.graph_command == "open":
@@ -552,6 +592,18 @@ def cmd_graph(args):
             print(green("the graph is fine"))
         if errors:
             raise SystemExit(1)
+
+
+def show_level(args, g, path, notes, text):
+    """What graph new and graph level report: the file, and for a ready-made team who uses which model."""
+    if args.json:
+        emit({"path": str(path), "level": g.get("level"), "agents": presets.who(g), "notes": notes})
+        return
+    print(text)
+    if g.get("level"):
+        print_who(g)
+    for note in notes:
+        print(yellow(f"note: {note}"))
 
 
 def cmd_share(args):
@@ -1036,7 +1088,8 @@ def main(argv=None):
                        help="work in this existing folder (the agents change its files) instead of a new empty one")
         p.add_argument("--here", action="store_true", help="work in the current folder (same as --workspace .)")
         p.add_argument("--graph", metavar="FILE",
-                       help="run a graph you drew (a .legion.json file, or a template name) instead of a team")
+                       help="run a graph instead of a team: a .legion.json file you drew, or a built-in name such as "
+                            "software-team or software-team:saver (see: legion graph templates)")
         p.add_argument("--config")
     p = sub.add_parser("watch", help="run (or resume) the watcher for a run (default: newest)")
     p.add_argument("run", nargs="?")
@@ -1072,10 +1125,14 @@ def main(argv=None):
     gsub = p.add_subparsers(dest="graph_command", metavar="graph_command")
     gsub.required = True
     with_json(gsub.add_parser("templates", help="list the built-in graphs"))
-    q = gsub.add_parser("new", help="write a built-in graph to a file you can edit")
-    q.add_argument("template")
+    q = with_json(gsub.add_parser("new", help="write a built-in graph to a file you can edit"))
+    q.add_argument("template", metavar="NAME", help="a name from: legion graph templates. For a ready-made team, NAME:best (the "
+                                                    "default) picks the best model for each job, NAME:saver cheaper ones")
     q.add_argument("-o", "--output", help="file to write (default: <template>.legion.json)")
     q.add_argument("--force", action="store_true", help="replace the file if it exists")
+    q = with_json(gsub.add_parser("level", help="switch the models of a ready-made team: best results, or lower cost"))
+    q.add_argument("file")
+    q.add_argument("level", choices=presets.LEVELS)
     q = with_json(gsub.add_parser("share", help="share a graph file as a GitHub gist (asks first)"))
     q.add_argument("file")
     q.add_argument("--public", action="store_true", help="list it on your GitHub profile (default: only people with the link)")

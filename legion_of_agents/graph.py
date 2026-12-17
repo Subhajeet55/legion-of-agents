@@ -5,6 +5,8 @@ Nodes
   agent   a model with one specialised task (provider, model, task, context).
   check   runs a command in the folder; its arrows are labeled "pass" and "fail".
   choose  waits for the parallel branches that reach it, and you keep the best result.
+  combine waits for the parallel branches that reach it, and puts all their files together in the folder, for
+          agents that did different parts. What comes next gets every branch's result.
   output  the end of the run.
   knowledge  files and written rules every agent reads (rules, limits, facts): "files" (paths relative to the
           graph file's folder, or absolute; a folder means the text files in it) and "text". No arrows. The
@@ -15,19 +17,22 @@ Arrows
   handing out tasks ("sends": "one", the default). An arrow's label, if it has one, names that choice; that is
   how review loops work: a reviewer has an "approved" arrow and a "changes needed" arrow. With "sends": "all"
   its unlabeled arrows all fire instead, and the targets work in parallel, each in its own copy of the folder
-  (a branch); its labeled arrows are then still a choice. The human and choose nodes always send to all.
+  (a branch); its labeled arrows are then still a choice. The human, choose and combine nodes always send to all.
   An agent with no arrow out reports back to the agent that gave it the work, so a lead gets its results back.
 
 Branches
   A branch works in a copy of its parent's folder (dependency folders such as node_modules are linked, not
   copied). When the branches of one split reach a choose or output node, the run waits for all of them, you
-  keep one, and its files are written back into the parent folder. Only then does the real folder change.
+  keep one, and its files are written back into the parent folder. Only then does the real folder change. A
+  combine node waits the same way, then writes back what every branch changed.
 """
 import filecmp
 import json
 import os
 import shutil
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -36,7 +41,8 @@ from pathlib import Path
 from . import core, keystore, providers, tools
 from .util import HUMAN, PACKAGE_DIR, SYSTEM, TurnError, now, one_line, read_json, say_line, tail, write_atomic
 
-NODE_TYPES = ("human", "agent", "check", "choose", "output", "knowledge")
+NODE_TYPES = ("human", "agent", "check", "choose", "combine", "output", "knowledge")
+JOINS = ("choose", "combine")  # nodes that wait for parallel branches
 CONTEXTS = ("inputs", "full")
 SENDS = ("one", "all")  # an agent's arrows: it picks one each time, or all fire at once (in parallel)
 NODE_ONLY_KEYS = {"id", "type", "task", "context", "x", "y", "label", "command", "tools", "sends"}
@@ -251,7 +257,7 @@ def problems(graph, base=None):
             errors.append(f"arrow {a} -> {b}: a label must be short text")
         if ids[a]["type"] == "check" and label not in ("pass", "fail"):
             errors.append(f"arrow {a} -> {b}: arrows from a check are labeled \"pass\" or \"fail\"")
-        if ids[a]["type"] in ("human", "choose") and label:
+        if ids[a]["type"] in ("human", *JOINS) and label:
             errors.append(f"arrow {a} -> {b}: arrows from the {ids[a]['type']} node have no label")
         if (a, b) in seen_pairs:
             errors.append(f"two arrows go from {a} to {b}")
@@ -270,8 +276,8 @@ def problems(graph, base=None):
             errors.append("draw an arrow from the human node to the agent that starts")
         if n["type"] == "check" and not any(e.get("label") == "pass" for e in outs):
             errors.append(f"node {nid!r}: a check needs a \"pass\" arrow")
-        if n["type"] == "choose" and not outs:
-            errors.append(f"node {nid!r}: a choose node needs an arrow to what comes next")
+        if n["type"] in JOINS and not outs:
+            errors.append(f"node {nid!r}: a {n['type']} node needs an arrow to what comes next")
         if n["type"] == "agent" and not outs and not any(
                 ids[e["from"]]["type"] == "agent" for e in edges if e["to"] == nid):
             warnings.append(f"{nid} has no arrow out, so its work stops there")  # no agent gave it work to report back
@@ -301,6 +307,7 @@ def describe(graph):
     for n in graph["nodes"]:
         what = {"human": "you (the goal starts here)", "check": f"check: {n.get('command')}",
                 "choose": "you keep the best of the parallel results", "output": "end of the run",
+                "combine": "puts the parallel results together",
                 "knowledge": one_line("knowledge base, every agent reads it: " + (", ".join(
                     (["rules written here"] if str(n.get("text") or "").strip() else []) + list(n.get("files") or []))
                     or "empty"), 100)}.get(n["type"])
@@ -415,6 +422,69 @@ def write_back(branch, parent, copied):
     return changed, removed
 
 
+def merge_text(base, ours, theirs):
+    """Both versions' changes to a file, as bytes, or None when they touch the same lines (or git is missing)."""
+    git = shutil.which("git")
+    if not git:
+        return None
+    with tempfile.TemporaryDirectory(prefix="legion-merge-") as tmp:
+        paths = [Path(tmp, n) for n in ("ours", "base", "theirs")]
+        for path, data in zip(paths, (ours, base, theirs)):
+            path.write_bytes(data)
+        try:
+            p = subprocess.run([git, "merge-file", "-p", *map(str, paths)], capture_output=True, timeout=60)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+    return p.stdout if p.returncode == 0 else None  # otherwise the number of clashes, or an error such as a binary file
+
+
+def combine_folders(parent, branches):
+    """Put what every branch changed together in the parent folder. branches: [(agent, folder, files it was given)].
+    A file several branches changed in different places is merged; where they clash, the first version stays and the
+    others go next to it, for the next agent to settle. Returns ({agent: files changed}, merged files, clashes:
+    [(file, whose version it has, [(agent, the file with its version)])])."""
+    parent = Path(parent)
+    changes, counts = {}, {}
+    for name, folder, given in branches:
+        folder, there = Path(folder), folder_files(folder)
+        mine = [(rel, folder / rel) for rel in sorted(there)
+                if not (parent / rel).is_file() or not filecmp.cmp(folder / rel, parent / rel, shallow=False)]
+        mine += [(rel, None) for rel in sorted(set(given) - there) if (parent / rel).is_file()]
+        counts[name] = counts.get(name, 0) + len(mine)
+        for rel, path in mine:
+            changes.setdefault(rel, []).append((name, path))
+    merged, clashes = [], []
+    for rel, edits in sorted(changes.items()):
+        target = parent / rel
+        kept = [(name, path.read_bytes()) for name, path in edits if path]  # a change wins over a deletion
+        if not kept:
+            target.unlink()
+            continue
+        base = target.read_bytes() if target.is_file() else None
+        (owner, result), others = kept[0], []
+        for name, data in kept[1:]:
+            if data == result:
+                continue
+            both = merge_text(base, result, data) if base is not None else None
+            if both is None:
+                others.append((name, data))
+            else:
+                result = both
+                merged.append(rel)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(result)
+        if others:
+            beside = []
+            for name, data in others:
+                other, n = f"{rel}.from-{name}", 2
+                while (parent / other).exists():
+                    other, n = f"{rel}.from-{name}-{n}", n + 1
+                (parent / other).write_bytes(data)
+                beside.append((name, other))
+            clashes.append((rel, owner, beside))
+    return counts, sorted(set(merged)), clashes
+
+
 # ---------------------------------------------------------------- prompts and replies
 
 PROMPT = """You are "{node}", one of several specialised AI agents working on one goal. An orchestrator program passes the work between you along connections a human drew. No human watches each step.
@@ -452,6 +522,9 @@ def target_text(graph, node_id):
         return f"{node_id}, an automatic check that runs `{n.get('command')}` in the folder"
     if n["type"] == "choose":
         return f"{node_id}, where the human compares the parallel results and keeps one"
+    if n["type"] == "combine":
+        after = " and ".join(e["to"] for e in out_edges(graph, node_id))
+        return f"{node_id}, which puts the results of the agents working in parallel together, for {after}"
     return f"{node_id}, the end of the run (your result is final)"
 
 
@@ -470,6 +543,20 @@ def arrow_plan(graph, node_id):
     if len(options) == 1:
         always, options = always + [t for t in next(iter(options.values())) if t not in always], {}
     return always, options
+
+
+def meets_at(graph, node_id):
+    """The type of the first node after this one where parallel work comes together."""
+    kinds = {n["id"]: n["type"] for n in graph["nodes"]}
+    seen, todo = {node_id}, [node_id]
+    while todo:
+        for e in out_edges(graph, todo.pop(0)):
+            if kinds.get(e["to"]) in (*JOINS, "output"):
+                return kinds[e["to"]]
+            if e["to"] not in seen:
+                seen.add(e["to"])
+                todo.append(e["to"])
+    return None
 
 
 def reports_back(graph, node_id, sender):
@@ -693,12 +780,13 @@ class GraphRun:
 
     # ---- moving work along the arrows
 
-    def route(self, msg_id, targets, path, sender):
+    def route(self, msg_id, targets, path, sender, also=()):
+        """also: other messages that belong to this result (what each branch sent to a combine node)."""
         if not targets:
             self.end_branch(path, f"{sender} had no arrow to send its result along")
             return
         if len(targets) == 1:
-            self.deliver(targets[0], msg_id, path, sender)
+            self.deliver(targets[0], msg_id, path, sender, also)
             return
         g = self.state["next_group"]
         self.state["next_group"] += 1
@@ -710,26 +798,26 @@ class GraphRun:
                                                   self.settings.get("share_dependency_folders", True))
         say_line(f"{sender}'s result goes to {', '.join(targets)} in parallel, each in its own copy of the folder")
         for i, target in enumerate(targets):
-            self.deliver(target, msg_id, path + [[g, i]], sender)
+            self.deliver(target, msg_id, path + [[g, i]], sender, also)
 
-    def deliver(self, target, msg_id, path, sender):
+    def deliver(self, target, msg_id, path, sender, also=()):
         kind = self.nodes[target]["type"]
         if kind in ("agent", "check"):
-            self.state["queue"].append(self.activation(target, [msg_id], path, sender))
+            self.state["queue"].append(self.activation(target, [*also, msg_id], path, sender))
         else:
-            self.arrive(target, msg_id, path, sender)
+            self.arrive(target, msg_id, path, sender, also)
 
-    def arrive(self, node, msg_id, path, sender):
-        """Work reaching a choose or output node."""
+    def arrive(self, node, msg_id, path, sender, also=()):
+        """Work reaching a choose, combine or output node."""
         if not path:
             if self.nodes[node]["type"] == "output":
                 self.finish(msg_id)
             else:
-                self.route(msg_id, [e["to"] for e in out_edges(self.graph, node)], path, node)
+                self.route(msg_id, [e["to"] for e in out_edges(self.graph, node)], path, node, also)
             return
         g = str(path[-1][0])
         join = self.state["joins"].setdefault(f"{node}|{g}", [])
-        join.append({"msg": msg_id, "path": path, "from": sender})
+        join.append({"msg": msg_id, "path": path, "from": sender, "also": list(also)})
         self.try_join(node, g)
 
     def try_join(self, node, g):
@@ -739,6 +827,9 @@ class GraphRun:
         if not arrived or len(arrived) + len(group["ended"]) < group["size"]:
             return
         del self.state["joins"][key]
+        if self.nodes[node]["type"] == "combine":
+            self.combine(node, g, arrived)
+            return
         if len(arrived) == 1:
             self.keep(node, g, arrived[0], automatic=True)
             return
@@ -752,6 +843,27 @@ class GraphRun:
         self.state["waiting"].append({"kind": "choose", "node": node, "group": g, "options": arrived})
         self.note(HUMAN, "choose", "\n".join(lines), node=node,
                   options=[{"from": o["from"], "msg": o["msg"], "folder": str(self.workspace(o["path"]))} for o in arrived])
+
+    def combine(self, node, g, arrived):
+        """Put the branches' files together in their parent folder, and pass all their results on."""
+        arrived = sorted(arrived, key=lambda o: o["path"][-1][1])
+        group, parent = self.state["groups"][g], arrived[0]["path"][:-1]
+        counts, merged, clashes = combine_folders(self.workspace(parent), [
+            (o["from"], self.workspace(o["path"]), group["copied"].get(str(o["path"][-1][1]), [])) for o in arrived])
+        self.state["kept"] += [path_key(o["path"]) for o in arrived]
+        lines = [f"The parallel results are combined in {self.workspace(parent)}. Files changed: "
+                 + ", ".join(f"{name} {n}" for name, n in counts.items()) + "."]
+        if len(arrived) < group["size"]:
+            lines.append(f"{group['size'] - len(arrived)} of the {group['size']} branches ended without a result.")
+        if merged:
+            lines.append(f"Changed by more than one of them, and merged: {', '.join(merged)}. Check that they still work.")
+        for rel, owner, beside in clashes:
+            lines.append(f"CLASH in {rel}: it has {owner}'s version, and " + ", ".join(
+                f"{name}'s is in {other}" for name, other in beside)
+                + ". Before anything else, put them together in that file and delete the extra one.")
+        targets = [e["to"] for e in out_edges(self.graph, node)]
+        rec = self.note(targets, "continue", "\n".join(lines), node=node, branch=path_key(parent))
+        self.route(rec["id"], targets, parent, node, [i for o in arrived for i in (*o.get("also", ()), o["msg"])])
 
     def apply_choice(self, m):
         waits = [w for w in self.state["waiting"] if w["kind"] == "choose"]
@@ -880,8 +992,13 @@ class GraphRun:
             mine = msgs
             title = "THE RUN SO FAR, ON YOUR LINE OF WORK (oldest first)"
         mine = [m for m in mine if m["id"] != 1]
-        note = ("\nIt is your own copy of the folder: other agents are trying the same step in parallel copies, "
-                "and the human will keep one result." if act["path"] else "")
+        note = ""
+        if act["path"] and meets_at(self.graph, act["node"]) == "combine":
+            note = ("\nIt is your own copy of the folder: other agents are doing other parts of the work in parallel copies, "
+                    "and everyone's changes are put together afterwards. Change only what your part needs.")
+        elif act["path"]:
+            note = ("\nIt is your own copy of the folder: other agents are trying the same step in parallel copies, "
+                    "and the human will keep one result.")
         if self.meta.get("workspace") and not act["path"]:
             note += "\nIt is an existing project: read the code that matters before you change it."
         shape = ('{' + (f'"outcome": "<one of: {" | ".join(labels)}>", ' if labels else "")

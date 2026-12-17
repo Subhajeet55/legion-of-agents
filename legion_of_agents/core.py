@@ -521,19 +521,23 @@ def ask_note(bad):
 
 def run_asked(line, folder, timeout, env=None):
     """Run one command line the human allowed, in folder, without a shell. Returns (exit code or None, output)."""
-    env = providers.clean_env() if env is None else env
+    env = providers.project_env(providers.clean_env() if env is None else env, folder)
+    path = next((v for k, v in env.items() if k.upper() == "PATH"), None)
     try:
         if os.name == "nt":  # Windows programs split their own command line, as they would in a terminal
             args, shell = line, False
             m = re.match(r'\s*"([^"]*)"|\s*(\S+)', line)
             first = (m.group(1) if m.group(1) is not None else m.group(2)) if m else ""
-            exe = shutil.which(first) or first
+            exe = shutil.which(first, path=path) or first
             if exe.lower().endswith((".cmd", ".bat")):  # npm and the like, which run only through cmd.exe
                 if CMD_SPECIAL.search(line):
                     return None, "not run: it starts a .cmd program, and the line has characters cmd.exe would act on"
                 shell = True
+            elif exe != first:  # Windows looks for the program on this process's PATH, not on env's
+                args = f'"{exe}"{line[m.end():]}'
         else:
             args, shell = shlex.split(line), False
+            args[:1] = [shutil.which(args[0], path=path) or args[0]] if args else []
         p = subprocess.run(args, shell=shell, cwd=str(folder), capture_output=True, text=True, encoding="utf-8",
                            errors="replace", timeout=timeout, env=env, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
@@ -638,7 +642,7 @@ MALFORMED_RETRY = ("\n\nYOUR PREVIOUS REPLY WAS REJECTED: {error}.\nDo not redo 
 def run_check(command, workspace, timeout):
     try:
         p = subprocess.run(command, shell=True, cwd=str(workspace), capture_output=True, text=True,
-                           encoding="utf-8", errors="replace", timeout=timeout)
+                           encoding="utf-8", errors="replace", timeout=timeout, env=providers.project_env(None, workspace))
     except subprocess.TimeoutExpired:
         return False, f"the check did not finish within {timeout}s"
     return p.returncode == 0, tail((p.stdout or "") + (p.stderr or ""), 3000)

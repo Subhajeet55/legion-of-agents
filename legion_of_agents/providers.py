@@ -247,8 +247,22 @@ def hide_keys(text, env):
     return text
 
 
+def project_env(env, folder):
+    """env with the programs installed in the project first on its PATH (.venv and node_modules), so a check, or the
+    next agent, uses what an agent installed."""
+    env = dict(os.environ if env is None else env)
+    bins = [Path(folder, d, "Scripts" if os.name == "nt" else "bin") for d in (".venv", "venv")]
+    bins.append(Path(folder, "node_modules", ".bin"))
+    found = [str(p.resolve()) for p in bins if p.is_dir()]
+    if found:
+        name = next((k for k in env if k.upper() == "PATH"), "PATH")
+        env[name] = os.pathsep.join(found + [env[name]] if env.get(name) else found)
+    return env
+
+
 def run_process(cmd, stdin_text, cwd, timeout, env=None):
     started = time.time()
+    env = project_env(env, cwd) if cwd else env
     try:
         p = subprocess.run(cmd, input=stdin_text, capture_output=True, text=True, encoding="utf-8",
                            errors="replace", cwd=str(cwd) if cwd else None, timeout=timeout, env=env)
@@ -399,7 +413,7 @@ def is_local(url):
 # ctx: workspace, turn_dir, tag, schema, timeout.
 
 # A Claude seat with basic access is lean: only the built-in tools that work needs, and none of your own Claude Code
-# setup (MCP servers, skills). Every Claude seat has the per-machine parts of the system prompt moved into the first
+# setup (MCP servers, skills). With full access, "lean": true leaves out that setup and keeps the shell and the web. Every Claude seat has the per-machine parts of the system prompt moved into the first
 # message (STEADY_FLAG): each turn is a new Claude Code session, and this keeps its prompt prefix the same, so the API
 # reads it from the prompt cache instead of writing it again. Measured on Opus 5.5: a repeat call of a lean seat wrote
 # 549 tokens to the cache instead of 17,947, and cost $0.007 instead of $0.15 at API prices.
@@ -452,7 +466,8 @@ def claude_lean_args(seat, flags):
     builtin = seat.get("builtin_tools")
     if builtin is None and lean:  # the lean set, plus any built-in tool the seat's permission rules name
         names = [re.match(r"[A-Za-z]+", t).group(0) for t in allowed if re.match(r"[A-Za-z]+", t) and not t.startswith("mcp__")]
-        builtin = list(dict.fromkeys(LEAN_CLAUDE_TOOLS + names))
+        web = ["WebSearch", "WebFetch"] if reviews_itself(dict(seat, kind="claude")) else []
+        builtin = list(dict.fromkeys(LEAN_CLAUDE_TOOLS + web + names))
     if builtin and "--tools" in flags:
         args += ["--tools", builtin if isinstance(builtin, str) else ",".join(builtin)]
     if seat.get("effort") and "--effort" in flags:
@@ -581,7 +596,8 @@ def limits_note(seat):
     """What an agent CLI may not do unattended, for its prompt, so it does not lose its turn trying."""
     services = service_note(seat)
     if reviews_itself(seat):
-        return FULL_NOTE + ASK_NOTE + services
+        what = LEAN_TOOLS if seat.get("kind") == "claude" and seat.get("lean") else ALL_TOOLS
+        return FULL_NOTE.format(what=what) + ASK_NOTE + services
     allowed = allowed_commands(seat)
     if allowed is None:
         return services
@@ -596,14 +612,20 @@ def limits_note(seat):
             f"Use your file tools to list, read and write files.{ASK_NOTE}{services}")
 
 
-FULL_NOTE = ("\n\nYOUR TOOLS: you have everything your own app gives you on this computer: its built-in tools, web search "
-             "and page fetching where it has them, and the MCP servers, connectors and skills that are set up here. Use what "
-             "the task needs. Nobody is at the keyboard: your app checks risky actions itself and may refuse one. Then do "
-             "it another way, or ask the human.\n"
+FULL_NOTE = ("\n\nYOUR TOOLS: you have {what}. Use what the task needs. Nobody is at the keyboard: your app checks risky "
+             "actions itself and may refuse one. Then do it another way, or ask the human.\n"
+             "INSTALLING: you may install any program or library your task needs, without asking. Check the exact name first, "
+             "and take it from its official source. Keep it in your folder: Python packages in a virtual environment named "
+             ".venv (never in the computer's own Python), npm packages in the project, uvx or npx for a tool you need once. "
+             "Only a program that cannot live there goes into your user account. Put what the project needs in its "
+             "dependency file (requirements.txt, package.json), and say in your message what you installed.\n"
              "ASK FIRST, unless the human already told you to do exactly that: anything that costs money (starting a cloud "
-             "machine or a paid job), that sends or publishes something outside this computer, or that deletes or changes "
-             "something outside your folder. If it is a command, ask with \"ask_to_run\" as below; if not, send status "
-             "\"stuck\" and say what you want to do.")
+             "machine or a paid job), that needs administrator rights, that sends or publishes something outside this "
+             "computer, or that deletes or changes something outside your folder (installing as above is fine). If it is a "
+             "command, ask with \"ask_to_run\" as below; if not, send status \"stuck\" and say what you want to do.")
+ALL_TOOLS = ("everything your own app gives you on this computer: its built-in tools, web search and page fetching where it "
+             "has them, and the MCP servers, connectors and skills that are set up here")
+LEAN_TOOLS = "your app's file tools, its shell, web search and page fetching"
 
 
 def service_note(seat):
@@ -619,7 +641,7 @@ def service_note(seat):
 
 
 # Any agent that cannot run a command itself may ask the human to have the orchestrator run it.
-ASK_NOTE = ('\nIf your task needs a command you cannot run (to run the tests, say), do what you can without it '
+ASK_NOTE = ('\nIf your task needs a command you cannot run (to run the tests or install a library, say), do what you can without it '
             'first, then add "ask_to_run": ["<the whole command>"] to your JSON object (at most 3 entries). The human '
             'is asked; if they allow it, the orchestrator runs it in your folder and you get another turn with its '
             'output. Ask only for what your task needs. Each entry is one simple command that starts with the '
@@ -959,7 +981,7 @@ def detect_all():
 
 def models_claude():
     return [("opus", "alias for the latest Opus"), ("sonnet", "alias for the latest Sonnet"),
-            ("haiku", "alias for the latest Haiku"), ("fable", "alias for the latest Fable")]
+            ("haiku", "alias for the latest Haiku"), ("fable", "alias for the latest Fable; may need usage credits")]
 
 
 def models_codex():

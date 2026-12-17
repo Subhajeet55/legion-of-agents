@@ -79,7 +79,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 .type-agent { --accent: var(--vscode-charts-blue); }
 .type-human { --accent: var(--vscode-textLink-foreground); }
 .type-check { --accent: var(--vscode-charts-yellow); }
-.type-choose { --accent: var(--vscode-charts-purple); }
+.type-choose, .type-combine { --accent: var(--vscode-charts-purple); }
 .type-output { --accent: var(--vscode-testing-iconPassed); }
 .type-knowledge { --accent: var(--vscode-charts-green); border-style: double; border-width: 3px; }
 .node-head { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; overflow: hidden; }

@@ -215,13 +215,25 @@ class ToolRuns(TempHome):
         self.assertTrue((folder / "acme__wordtool" / "count.py").exists())
         self.assertIn("Read PDFs with pdf.py.", self.prompts[-1])
 
+    def test_a_link_to_a_commit_gets_exactly_that_version(self):
+        repo = self.mirror / "acme" / "skills"
+        (repo / "pdf" / "SKILL.md").write_text("changed later", encoding="utf-8")
+        git(repo, "commit", "-q", "-a", "-m", "second")
+        tool = tools.parse(f"https://github.com/acme/skills/tree/{self.skills}/pdf")
+        self.assertEqual(tools.folder_name(tool), f"acme__skills@{self.skills[:7]}__pdf")
+        dest = Path(self.home) / "got"
+        self.assertEqual(tools.download(tool, dest), self.skills)
+        self.assertEqual(sorted(p.name for p in dest.iterdir()), ["SKILL.md", "pdf.py"])
+        self.assertIn("Read PDFs", (dest / "SKILL.md").read_text(encoding="utf-8"))
+        self.assertEqual([p.name for p in Path(self.home).glob(".get-*")], [])
+
     def test_a_missing_repository_stops_the_run_before_it_starts(self):
         with self.assertRaisesRegex(tools.ToolError, "could not download acme/nope: .*not found"):
             self.start(["https://github.com/acme/nope"])
         self.assertEqual(core.list_runs(), [], "a run folder was left behind")
         with self.assertRaisesRegex(tools.ToolError, "no folder 'missing'"):
             self.start(["https://github.com/acme/skills/tree/main/missing"])
-        with self.assertRaisesRegex(tools.ToolError, "branch or tag does not exist"):
+        with self.assertRaisesRegex(tools.ToolError, "branch, tag or commit does not exist"):
             self.start(["https://github.com/acme/skills/tree/nobranch"])
 
 

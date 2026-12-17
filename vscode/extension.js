@@ -265,9 +265,23 @@ async function confirmFolder(dir) {
   if (answer !== 'Continue') await ctx.globalState.update('confirmedFolders', [...confirmed, dir]);
 }
 
-async function pickTemplate(title) {
+/** Ready-made teams first, then the patterns to build on. Returns a name for the CLI (a team's has its level), or
+ *  null for the first item, when one is given. */
+async function pickTemplate(title, first) {
   const list = await cli(['graph', 'templates', '--json'], { json: true });
-  return (await pick(list.map((t) => ({ label: t.name, detail: t.description, name: t.name })), { title })).name;
+  const heading = (label) => ({ label, kind: vscode.QuickPickItemKind.Separator });
+  const choice = await pick([
+    ...(first ? [first] : []),
+    heading('Ready-made teams'),
+    ...list.filter((t) => t.team).map((t) => ({ label: `$(organization) ${t.title}`, team: t, name: t.name, detail: t.description,
+      description: `${t.agents.length} agents: ${t.agents.map((a) => a.id).join(', ')}` })),
+    heading('Patterns to build on'),
+    ...list.filter((t) => !t.team).map((t) => ({ label: `$(type-hierarchy) ${t.name}`, detail: t.description, name: t.name })),
+  ], { title, matchOnDescription: true, matchOnDetail: true });
+  if (!choice.team) return choice.name || null;
+  const level = await pick(Object.keys(choice.team.levels).map((l) => ({ label: choice.team.levels[l], level: l,
+    detail: lib.teamModels(choice.team.agents, l) })), { title: `Legion: ${choice.team.title}`, placeHolder: 'Which models?' });
+  return `${choice.team.name}:${level.level}`;
 }
 
 /** args (all optional, for tests and other extensions): goal, seats, useSavedTeam, graph (a graph file or a
@@ -292,7 +306,8 @@ async function startCommand(args = {}) {
       items.push({ label: `$(type-hierarchy) ${path.basename(f.fsPath)}`, description: vscode.workspace.asRelativePath(f),
         detail: 'A graph you drew', graph: f.fsPath });
     }
-    items.push({ label: '$(type-hierarchy) A built-in graph…', detail: 'Review loops, two builders in parallel, builds checked by your tests', builtin: true });
+    items.push({ label: '$(type-hierarchy) A ready-made team or graph…', builtin: true,
+      detail: 'Teams for software, mobile, AI apps, machine learning, data, DevOps, security and research' });
     const choice = await pick(items, { title: 'Legion: which models, and how they work together?' });
     if (choice.graph) graph = choice.graph;
     else if (choice.builtin) graph = await pickTemplate('Legion: which graph?');
@@ -365,19 +380,16 @@ function emptyGraph(name) {
     edges: [] }, null, 2)}\n`;
 }
 
-/** args (optional): template (a built-in graph's name; null for an empty graph), file */
+/** args (optional): template (a built-in graph's name, such as software-team:saver; null for an empty graph), file */
 async function newGraphCommand(args = {}) {
   let template = args.template;
   if (template === undefined) {
-    const list = await cli(['graph', 'templates', '--json'], { json: true });
-    template = (await pick([
-      { label: '$(add) Empty graph', detail: 'Just you and an output: add your own agents and arrows', name: null },
-      ...list.map((t) => ({ label: `$(type-hierarchy) ${t.name}`, detail: t.description, name: t.name }))],
-    { title: 'Legion: new graph', placeHolder: 'Start from' })).name;
+    template = await pickTemplate('Legion: new graph',
+      { label: '$(add) Empty graph', detail: 'Just you and an output: add your own agents and arrows', name: null });
   }
   let file = args.file;
   if (!file) {
-    const suggested = `${template || 'my-graph'}.legion.json`;
+    const suggested = `${(template || 'my-graph').split(':')[0]}.legion.json`;
     const folder = firstFolder();
     if (folder) {
       const name = (await ask({ title: 'Legion: new graph', prompt: `File name, in ${folder}`, value: suggested,
@@ -391,9 +403,13 @@ async function newGraphCommand(args = {}) {
       file = uri.fsPath.endsWith('.legion.json') ? uri.fsPath : uri.fsPath.replace(/(\.json)?$/, '.legion.json');
     }
   }
-  if (template) await cli(['graph', 'new', template, '-o', file, '--force']);
-  else fs.writeFileSync(file, emptyGraph(path.basename(file).replace(/\.legion\.json$/, '')));
+  let notes = [];
+  if (template) {
+    notes = (await withProgress('Legion: choosing models this computer can use…',
+      () => cli(['graph', 'new', template, '-o', file, '--force', '--json'], { json: true }))).notes;
+  } else fs.writeFileSync(file, emptyGraph(path.basename(file).replace(/\.legion\.json$/, '')));
   await vscode.commands.executeCommand('vscode.openWith', vscode.Uri.file(file), 'legion.graphEditor');
+  if (notes.length) vscode.window.showInformationMessage(`Legion: some models were replaced. ${notes.join('. ')}.`);
   return file;
 }
 
@@ -759,6 +775,18 @@ async function checkGraph(text, base) {
   }
 }
 
+/** A team's graph with the models of a level. Returns { text, notes }. */
+async function switchLevel(text, level) {
+  const file = path.join(os.tmpdir(), `legion-level-${crypto.randomBytes(6).toString('hex')}.json`);
+  fs.writeFileSync(file, text);
+  try {
+    const result = await cli(['graph', 'level', '--json', file, level], { json: true });
+    return { text: fs.readFileSync(file, 'utf8'), notes: result.notes };
+  } finally {
+    fs.rm(file, { force: true }, () => {});
+  }
+}
+
 async function modelsFor(provider) {
   const hit = modelCache.get(provider);
   if (hit && Date.now() - hit.time < 10 * 60 * 1000) return hit.models;
@@ -819,6 +847,21 @@ class GraphEditor {
           const edit = new vscode.WorkspaceEdit();
           edit.replace(document.uri, new vscode.Range(0, 0, document.lineCount, 0), m.text);
           await vscode.workspace.applyEdit(edit);
+        } else if (m.type === 'level') {
+          let text = '';
+          try {
+            const before = document.getText();
+            const changed = await switchLevel(before, String(m.level));
+            if (document.getText() !== before) text = 'The graph changed meanwhile, so its models were left alone. Choose again.';
+            else {
+              const edit = new vscode.WorkspaceEdit();
+              edit.replace(document.uri, new vscode.Range(0, 0, document.lineCount, 0), changed.text);
+              await vscode.workspace.applyEdit(edit);
+              text = changed.notes.length ? `Some models were replaced: ${changed.notes.join('. ')}.` : 'Models changed. Undo brings the old ones back.';
+            }
+          } finally {
+            post({ type: 'level', text });
+          }
         } else if (m.type === 'models') {
           post({ type: 'models', provider: m.provider, models: await modelsFor(String(m.provider)) });
         } else if (m.type === 'openLink') {
