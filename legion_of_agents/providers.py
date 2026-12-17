@@ -23,35 +23,47 @@ from .util import TurnError, home, one_line, read_json, say_line, tail, write_at
 
 # ---------------------------------------------------------------- the registry
 
+# How much an agent CLI's seat may use ("access"):
+#   full   everything the CLI gives you when you use it yourself: all its built-in tools, web search, your MCP servers,
+#          connectors and skills. Nobody is there to answer its questions, so the CLI's own automatic review does.
+#   basic  files, and a short list of commands; any other command has to be asked for. Cheaper, and what a graph
+#          opened from someone else gets.
+# "defaults" are the settings of full access; "basic" replaces some of them.
+ACCESS_MODES = ("full", "basic")
 PROVIDERS = {
     "claude": {
         "label": "Claude, through the Claude Code CLI",
         "kind": "claude",
-        "defaults": {"exe": ["claude"], "permission_mode": "acceptEdits",
-                     "allowed_tools": ["Bash(python:*)", "Bash(py:*)", "Bash(pytest:*)", "Bash(node:*)"],
-                     "disallowed_tools": ["PowerShell"], "effort": None, "extra_args": []},
+        "defaults": {"exe": ["claude"], "permission_mode": "auto", "allowed_tools": [], "disallowed_tools": [],
+                     "lean": False, "effort": None, "extra_args": []},
+        "basic": {"permission_mode": "acceptEdits", "lean": True, "disallowed_tools": ["PowerShell"],
+                  "allowed_tools": ["Bash(python:*)", "Bash(py:*)", "Bash(pytest:*)", "Bash(node:*)"]},
         "setup": "Install Claude Code (npm install -g @anthropic-ai/claude-code; needs a paid Claude plan), then run: claude auth login",
     },
     "codex": {
         "label": "OpenAI models, through the Codex CLI",
         "kind": "codex",
         "defaults": {"exe": ["codex", "~/.codex/plugins/.plugin-appserver/codex.exe"],
-                     "sandbox": "workspace-write", "effort": "high", "extra_args": []},
+                     "sandbox": "workspace-write", "auto_review": True, "effort": "high", "extra_args": []},
+        "basic": {"auto_review": False},
         "setup": "npm install -g @openai/codex, then run: codex login",
     },
     "gemini": {
         "label": "Gemini, through the Antigravity CLI (agy)",
         "kind": "antigravity",
         "defaults": {"exe": ["agy", "~/AppData/Local/agy/bin/agy.exe", "~/.local/bin/agy"],
-                     "mode": "accept-edits", "effort": None, "settings": None, "extra_args": []},
+                     "mode": "auto", "effort": None, "settings": None, "extra_args": []},
+        "basic": {"mode": "accept-edits"},
         "setup": "Install the Antigravity CLI (see https://antigravity.google), then run agy once to sign in with Google",
     },
     "copilot": {
         "label": "GitHub Copilot's models, through the Copilot CLI",
         "kind": "copilot",
         "defaults": {"exe": ["copilot", "~/AppData/Local/GitHubCopilotCLI/copilot.exe"],
-                     "allow_tools": ["write", "shell(python:*)", "shell(py:*)", "shell(pytest:*)", "shell(node:*)"],
-                     "deny_tools": [], "effort": None, "extra_args": []},
+                     "auto_review": True, "builtin_mcps": True, "allow_tools": ["write"], "deny_tools": [],
+                     "effort": None, "extra_args": []},
+        "basic": {"auto_review": False, "builtin_mcps": False,
+                  "allow_tools": ["write", "shell(python:*)", "shell(py:*)", "shell(pytest:*)", "shell(node:*)"]},
         "setup": "Install the Copilot CLI (winget install GitHub.Copilot, brew install --cask copilot-cli, or "
                  "npm install -g @github/copilot; needs a Copilot plan), then run: copilot login",
     },
@@ -100,15 +112,54 @@ def canonical(name):
     return name
 
 
+# A seat that sets any of these was given its own limits, so full access is never assumed for it.
+LIMIT_KEYS = ("permission_mode", "allowed_tools", "disallowed_tools", "lean", "builtin_tools", "sandbox", "auto_review",
+              "mode", "settings", "allow_tools", "deny_tools", "builtin_mcps")
+
+
+def access_of(seat):
+    return seat.get("access") or ("basic" if any(k in seat for k in LIMIT_KEYS) else "full")
+
+
 def resolve(seat):
     """A seat from the config ({name, provider, model, role, ...overrides}) merged over its provider's defaults."""
     key = canonical(seat.get("provider"))
     merged = json.loads(json.dumps(PROVIDERS[key]["defaults"]))
+    if PROVIDERS[key]["kind"] not in NO_TOOL_KINDS:
+        merged["access"] = access_of(seat)
+        if merged["access"] != "full":
+            merged.update(json.loads(json.dumps(PROVIDERS[key]["basic"])))
     for k, v in seat.items():
-        if k not in ("name", "provider", "role"):
+        if k not in ("name", "provider", "role", "access"):
             merged[k] = v
     merged["kind"], merged["provider"] = PROVIDERS[key]["kind"], key
     return merged
+
+
+def reviews_itself(seat):
+    """Whether a resolved seat relies on its CLI's automatic review of what the agent does."""
+    kind = seat.get("kind")
+    if kind == "claude":
+        return seat.get("permission_mode") == "auto"
+    if kind == "antigravity":
+        return seat.get("mode") == "auto"
+    if kind == "codex":  # the review decides what may run outside the workspace-write sandbox
+        return bool(seat.get("auto_review")) and seat.get("sandbox") == "workspace-write"
+    return kind == "copilot" and bool(seat.get("auto_review"))
+
+
+def ready(seat):
+    """A seat as it will run on this computer. A CLI too old to review its agent's actions gets basic access: without
+    the review, the agent would be refused most of its tools."""
+    merged = resolve(seat)
+    if not reviews_itself(merged):
+        return merged
+    exe = resolve_exe(merged.get("exe"))
+    if not exe or has_review(merged["kind"], exe):  # with no program, the turn says so
+        return merged
+    say_line(f"note: this {merged['provider']} CLI cannot review its agent's actions by itself, so the agent has basic "
+             "access; update the CLI to give it all its tools")
+    return resolve({**{k: v for k, v in seat.items() if k not in ("permission_mode", "mode", "auto_review")}, "access": "basic"})
 
 
 # ---------------------------------------------------------------- which model a seat uses
@@ -187,6 +238,15 @@ def resolve_exe(candidates):
     return None
 
 
+def hide_keys(text, env):
+    """text without the keys that env holds, so an agent that prints one does not put it in the run's files."""
+    secret = KEY_VARS | keystore.service_vars()
+    for var, value in (env or {}).items():
+        if var.upper() in secret and len(value) >= 8 and text:
+            text = text.replace(value, f"[{var} hidden]")
+    return text
+
+
 def run_process(cmd, stdin_text, cwd, timeout, env=None):
     started = time.time()
     try:
@@ -196,7 +256,7 @@ def run_process(cmd, stdin_text, cwd, timeout, env=None):
         raise TurnError(f"no answer within {timeout}s")
     except OSError as e:
         raise TurnError(f"could not start {cmd[0]}: {e}")
-    return p.returncode, p.stdout, p.stderr, time.time() - started
+    return p.returncode, hide_keys(p.stdout, env), hide_keys(p.stderr, env), time.time() - started
 
 
 def error_text(body):
@@ -275,7 +335,19 @@ def auth_error(seat):
         return f'"auth" is only for claude, codex and gemini, not {provider}'
     if seat.get("key") is not None and keystore.name_error(seat["key"]):
         return f'"key" names a saved key: {keystore.name_error(seat["key"])}'
+    if seat.get("access") is not None and seat["access"] not in ACCESS_MODES:
+        return f'"access" must be "full" or "basic", not {seat["access"]!r}'
+    names = seat.get("service_keys")
+    if names is not None and (not isinstance(names, list)
+                              or any(not isinstance(n, str) or keystore.name_error(n) for n in names)):
+        return '"service_keys" must be a list of services whose keys are saved, such as ["runpod"]'
     return None
+
+
+def missing_services(seat):
+    """The services a seat names whose key is not saved on this computer."""
+    known = keystore.services()
+    return [n for n in seat.get("service_keys") or [] if n not in known or keystore.service_values(n)[1]]
 
 
 def secret_text(found):
@@ -284,15 +356,31 @@ def secret_text(found):
 
 
 def clean_env():
-    """This process's environment without the API keys Legion knows (agents run commands, which could spend them)."""
-    return {k: v for k, v in os.environ.items() if k.upper() not in KEY_VARS and k != "CLAUDECODE"}
+    """This process's environment without the API and service keys Legion knows (agents run commands, which could
+    spend them)."""
+    hidden = KEY_VARS | keystore.service_vars()
+    return {k: v for k, v in os.environ.items() if k.upper() not in hidden and k != "CLAUDECODE"}
+
+
+def command_env(seat):
+    """clean_env, plus the keys of the services this seat was given."""
+    env = clean_env()
+    for name in seat.get("service_keys") or []:
+        found, missing, _ = keystore.service_values(name)
+        if missing or not found:
+            raise TurnError(f"this agent uses the {name} key, which is not saved on this computer: run  legion auth set {name}")
+        env.update(found)
+    return env
 
 
 def agent_env(seat, kind):
-    """The environment for an agent CLI. A subscription seat gets no API-key variables at all, so it cannot
-    switch to paid API use by accident; an API-key seat gets its own key, and only that one."""
+    """The environment for an agent CLI: the keys of the services the seat was given, and of the model API keys
+    none at all for a subscription seat, so it cannot switch to paid API use by accident; an API-key seat gets its
+    own, and only that one."""
+    env = command_env(seat)
+    if kind not in AGENT_KEYS:
+        return env
     key_name, var, _ = AGENT_KEYS[kind]
-    env = clean_env()
     if seat.get("auth") == "api-key":
         name = seat.get("key") or key_name
         value, _ = keystore.get(name)
@@ -310,36 +398,57 @@ def is_local(url):
 # Each takes (seat, prompt, ctx) and returns (reply object or text, raw output for the log, seconds).
 # ctx: workspace, turn_dir, tag, schema, timeout.
 
-# A Claude seat is a coding agent with nobody watching, so by default it starts lean: only the built-in tools that
-# work needs, none of your own Claude Code setup (MCP servers, skills), and the per-machine parts of the system prompt
-# moved into the first message. Every turn is a new Claude Code session; lean, its prompt prefix is the same each
-# time, so the API reads it from the prompt cache instead of writing it again. Measured on Opus 5.5: a repeat call
-# wrote 549 tokens to the cache instead of 17,947, and cost $0.007 instead of $0.15 at API prices.
+# A Claude seat with basic access is lean: only the built-in tools that work needs, and none of your own Claude Code
+# setup (MCP servers, skills). Every Claude seat has the per-machine parts of the system prompt moved into the first
+# message (STEADY_FLAG): each turn is a new Claude Code session, and this keeps its prompt prefix the same, so the API
+# reads it from the prompt cache instead of writing it again. Measured on Opus 5.5: a repeat call of a lean seat wrote
+# 549 tokens to the cache instead of 17,947, and cost $0.007 instead of $0.15 at API prices.
 LEAN_CLAUDE_TOOLS = ["Read", "Edit", "Write", "Glob", "Grep", "Bash"]
-LEAN_CLAUDE_FLAGS = ["--strict-mcp-config", "--disable-slash-commands", "--exclude-dynamic-system-prompt-sections"]
-_cli_flags = {}
+STEADY_FLAG = "--exclude-dynamic-system-prompt-sections"
+LEAN_CLAUDE_FLAGS = ["--strict-mcp-config", "--disable-slash-commands", STEADY_FLAG]
+_cli_help, _cli_flags = {}, {}
+
+
+def cli_help(exe, *command):
+    """What a CLI's --help says (asked once per program), so an older version never gets an option it lacks."""
+    key = (exe, *command)
+    if key not in _cli_help:
+        try:
+            p = subprocess.run([exe, *command, "--help"], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                               timeout=60, env=clean_env(), stdin=subprocess.DEVNULL)
+            _cli_help[key] = p.stdout + p.stderr
+        except (OSError, subprocess.SubprocessError):
+            _cli_help[key] = ""
+    return _cli_help[key]
 
 
 def cli_flags(exe):
-    """The options a CLI's --help lists (asked once per program), so an older version never gets one it lacks."""
     if exe not in _cli_flags:
-        try:
-            p = subprocess.run([exe, "--help"], capture_output=True, text=True, encoding="utf-8", errors="replace",
-                               timeout=60, env=clean_env())
-            _cli_flags[exe] = set(re.findall(r"(?<![\w-])--[a-z][a-z-]*", p.stdout + p.stderr))
-        except (OSError, subprocess.SubprocessError):
-            _cli_flags[exe] = set()
+        _cli_flags[exe] = set(re.findall(r"(?<![\w-])--[a-z][a-z-]*", cli_help(exe)))
     return _cli_flags[exe]
 
 
+def has_review(kind, exe):
+    """Whether this version of an agent CLI can review its agent's actions by itself."""
+    if kind == "claude":
+        m = re.search(r"--permission-mode\b(.*?)(?=\n\s*--?[a-z]|\Z)", cli_help(exe), re.S)  # only this option's text
+        return bool(m and '"auto"' in m.group(1))
+    if kind == "codex":
+        return "--approve-for-me" in cli_help(exe, "exec")
+    if kind == "antigravity":
+        m = re.search(r"--mode\b([^\n]*)", cli_help(exe))
+        return bool(m and re.search(r"\bauto\b", m.group(1)))
+    return "--assisted-approval" in cli_help(exe)
+
+
 def claude_lean_args(seat, flags):
-    """The options that keep a Claude seat lean (see LEAN_CLAUDE_TOOLS), as far as this CLI version has them."""
+    """The options that set a Claude seat's tools (see LEAN_CLAUDE_TOOLS), as far as this CLI version has them."""
     allowed = [str(t) for t in seat.get("allowed_tools") or []]
     lean = seat.get("lean", True)
-    args = []
+    wanted = [STEADY_FLAG]
     if lean:  # a seat that allows an MCP tool keeps your MCP servers
         wanted = LEAN_CLAUDE_FLAGS[1:] if any(t.startswith("mcp__") for t in allowed) else LEAN_CLAUDE_FLAGS
-        args += [f for f in wanted if f in flags]
+    args = [f for f in wanted if f in flags]
     builtin = seat.get("builtin_tools")
     if builtin is None and lean:  # the lean set, plus any built-in tool the seat's permission rules name
         names = [re.match(r"[A-Za-z]+", t).group(0) for t in allowed if re.match(r"[A-Za-z]+", t) and not t.startswith("mcp__")]
@@ -390,15 +499,29 @@ def call_claude(seat, prompt, ctx):
     return (structured if isinstance(structured, dict) else data.get("result", "")), raw, secs
 
 
+def strict_schema(schema):
+    """A reply schema as OpenAI's strict mode wants it: every property required. An optional list may be empty, and
+    any other optional property null."""
+    out = json.loads(json.dumps(schema))
+    props, required = out.get("properties") or {}, out.get("required") or []
+    for name, p in props.items():
+        if name not in required and p.get("type") not in ("array", None):
+            p["type"] = [p["type"], "null"]
+    if props:
+        out["required"] = list(props)
+    return out
+
+
 def call_codex(seat, prompt, ctx):
     exe = resolve_exe(seat.get("exe"))
     if not exe:
         raise TurnError("the codex command was not found")
     schema_file = ctx["turn_dir"] / f"{ctx['tag']}.schema.json"
-    schema_file.write_text(json.dumps(ctx["schema"]), encoding="utf-8")
+    schema_file.write_text(json.dumps(strict_schema(ctx["schema"])), encoding="utf-8")
     last_file = ctx["turn_dir"] / f"{ctx['tag']}.last.txt"
-    cmd = [exe, "exec", "--ephemeral", "--skip-git-repo-check", "--color", "never",
-           "-s", seat.get("sandbox", "workspace-write"), "-C", str(ctx["workspace"]),
+    # The automatic review comes with the workspace-write sandbox, and decides what may run outside it.
+    limits = ["--approve-for-me"] if reviews_itself(seat) else ["-s", seat.get("sandbox", "workspace-write")]
+    cmd = [exe, "exec", "--ephemeral", "--skip-git-repo-check", "--color", "never", *limits, "-C", str(ctx["workspace"]),
            "--output-schema", str(schema_file), "-o", str(last_file)]
     if seat.get("model"):
         cmd += ["-m", seat["model"]]
@@ -408,9 +531,13 @@ def call_codex(seat, prompt, ctx):
         cmd += ["--add-dir", d]
     cmd += seat.get("extra_args") or []
     cmd.append("-")  # read the prompt from stdin
-    rc, out, err, secs = run_process(cmd, prompt, ctx["workspace"], ctx["timeout"], agent_env(seat, "codex"))
+    env = agent_env(seat, "codex")
+    rc, out, err, secs = run_process(cmd, prompt, ctx["workspace"], ctx["timeout"], env)
     raw = f"command: {subprocess.list2cmdline(cmd)}\n\n{out}\n--- stderr ---\n{err}"
     text = last_file.read_text(encoding="utf-8") if last_file.exists() else out
+    if hide_keys(text, env) != text:  # Codex wrote this file itself
+        text = hide_keys(text, env)
+        last_file.write_text(text, encoding="utf-8")
     header = re.search(r"(?m)^model:\s*(\S+)", err + "\n" + out)  # codex prints its settings before it starts
     used_model(ctx, header.group(1) if header else seat.get("model"))
     if not text.strip():
@@ -430,6 +557,8 @@ class Refused(TurnError):
 def allowed_commands(seat):
     """Command prefixes an agent CLI may run unattended: [] for none, None when it is not limited."""
     kind = seat.get("kind")
+    if reviews_itself(seat):
+        return None
     if kind == "claude":
         tools_ = seat.get("allowed_tools") or []
         if "Bash" in tools_ or seat.get("permission_mode") == "bypassPermissions":
@@ -450,18 +579,43 @@ def allowed_commands(seat):
 
 def limits_note(seat):
     """What an agent CLI may not do unattended, for its prompt, so it does not lose its turn trying."""
+    services = service_note(seat)
+    if reviews_itself(seat):
+        return FULL_NOTE + ASK_NOTE + services
     allowed = allowed_commands(seat)
     if allowed is None:
-        return ""
+        return services
     ends = ", and trying one ends your turn with no reply" if seat.get("kind") == "antigravity" else ""
     # Copilot runs commands it knows only read without asking; the others refuse even those.
     even, nor = ("", "") if seat.get("kind") == "copilot" else (" (even one that only lists or reads files)",
                                                                  ", not even to list or read files")
     if allowed:
         return (f"\n\nCOMMANDS YOU MAY RUN: only commands that start with {', '.join(allowed)}. Any other command"
-                f"{even} is refused{ends}. Use your file tools for files.{ASK_NOTE}")
+                f"{even} is refused{ends}. Use your file tools for files.{ASK_NOTE}{services}")
     return (f"\n\nCOMMANDS: you cannot run shell commands here{nor}: they are refused{ends}. "
-            f"Use your file tools to list, read and write files.{ASK_NOTE}")
+            f"Use your file tools to list, read and write files.{ASK_NOTE}{services}")
+
+
+FULL_NOTE = ("\n\nYOUR TOOLS: you have everything your own app gives you on this computer: its built-in tools, web search "
+             "and page fetching where it has them, and the MCP servers, connectors and skills that are set up here. Use what "
+             "the task needs. Nobody is at the keyboard: your app checks risky actions itself and may refuse one. Then do "
+             "it another way, or ask the human.\n"
+             "ASK FIRST, unless the human already told you to do exactly that: anything that costs money (starting a cloud "
+             "machine or a paid job), that sends or publishes something outside this computer, or that deletes or changes "
+             "something outside your folder. If it is a command, ask with \"ask_to_run\" as below; if not, send status "
+             "\"stuck\" and say what you want to do.")
+
+
+def service_note(seat):
+    """Which service keys an agent has, by variable name."""
+    known = keystore.services()
+    have = [f"{n} ({', '.join(known.get(n) or ['not set up'])})" for n in seat.get("service_keys") or []]
+    if not have:
+        return ""
+    who = "Commands the human allows for you run" if seat.get("kind") in NO_TOOL_KINDS else "Your commands run"
+    return (f"\n\nSERVICE KEYS: {who} with the keys of these services in environment variables: {'; '.join(have)}. The "
+            "services' own command-line tools and libraries read them there. Never print a key, or write it into a file or "
+            "a message.")
 
 
 # Any agent that cannot run a command itself may ask the human to have the orchestrator run it.
@@ -561,8 +715,11 @@ def call_copilot(seat, prompt, ctx):
     exe = resolve_exe(seat.get("exe"))
     if not exe:
         raise TurnError("the copilot command was not found")
-    # No built-in GitHub tools: they would act as the user's own GitHub account (Legion gives agents its own).
-    cmd = [exe, "--output-format", "json", "--no-color", "--no-ask-user", "--disable-builtin-mcps"]
+    cmd = [exe, "--output-format", "json", "--no-color", "--no-ask-user"]
+    if not seat.get("builtin_mcps"):  # its GitHub tools act as the user's own GitHub account
+        cmd.append("--disable-builtin-mcps")
+    if reviews_itself(seat):
+        cmd.append("--assisted-approval")
     if seat.get("model"):
         cmd.append(f"--model={seat['model']}")
     if seat.get("effort"):
@@ -582,7 +739,7 @@ def call_copilot(seat, prompt, ctx):
                       "then do exactly what it says."]
         shown = args
     try:
-        rc, out, err, secs = run_process(cmd + args, "", ctx["workspace"], ctx["timeout"], clean_env())
+        rc, out, err, secs = run_process(cmd + args, "", ctx["workspace"], ctx["timeout"], agent_env(seat, "copilot"))
     finally:
         if prompt_file:
             try:

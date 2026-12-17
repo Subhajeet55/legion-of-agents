@@ -21,6 +21,9 @@
     copilot: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
   };
   const EFFORT_DEFAULTS = { codex: 'high' }; // Legion's own default; the others use their CLI's
+  // A node that sets any of these has its own limits, so it has basic access unless it says "full" (providers.py).
+  const LIMIT_KEYS = ['permission_mode', 'allowed_tools', 'disallowed_tools', 'lean', 'builtin_tools', 'sandbox', 'auto_review',
+    'mode', 'settings', 'allow_tools', 'deny_tools', 'builtin_mcps'];
   // The same links legion/tools.py accepts: a GitHub repository, or one folder of it.
   const TOOL_RE = /^(?:(?:https?:\/\/)?(?:www\.)?github\.com\/)?[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}?(?:\.git)?(?:\/tree\/[A-Za-z0-9._-]+(?:\/[^\s?#]+?)?)?\/?$/;
   const MAX_TOOLS = 8;
@@ -32,6 +35,7 @@
   let lastText = null;     // the text last sent or received, so an echo of our own edit is not re-rendered
   let problems = null;     // { errors, warnings } from `legion graph check`, or { unavailable }
   let providers = null;    // { key: { state, ... } } from `legion providers`
+  let services = [];       // the services whose keys agents can be given: [{ name, label, set, vars, ... }], never a value
   const models = {};       // provider -> [{ id, description }]
   let defaults = {};       // provider -> { id, label }: the model it uses when a node sets none
   let drag = null;
@@ -211,6 +215,55 @@
     return null;
   }
 
+  function accessOf(n) {
+    return n.access || (LIMIT_KEYS.some((k) => k in n) ? 'basic' : 'full');
+  }
+
+  /** What an agent CLI's agent may use: everything its own app has, or files and a few commands. */
+  function accessField(n) {
+    const now = accessOf(n);
+    const box = h('select', { id: 'f-access', onchange: (ev) => {
+      if (ev.target.value === accessOf({ ...n, access: undefined })) delete n.access;
+      else n.access = ev.target.value;
+      commit();
+      renderAll();
+    } },
+    h('option', { value: 'full', selected: now === 'full', text: 'Everything its own app has' }),
+    h('option', { value: 'basic', selected: now !== 'full', text: 'Basic: files and a few commands' }));
+    return field('Can use', box, now === 'full'
+      ? `All of ${n.provider}'s built-in tools, web access, and the MCP servers, connectors and skills you set up in it. Its own automatic review checks risky actions. It is told to ask you before it spends money or sends anything out, but nothing forces it to.`
+      : `Files and a short list of commands; it asks you to run any other.${n.provider === 'claude' ? ' Costs less: the tools it does not get are not in its prompt.' : ''}`);
+  }
+
+  /** The service keys an agent gets. The file holds only the services' names. */
+  function servicesField(n) {
+    const given = Array.isArray(n.service_keys) ? n.service_keys : [];
+    const shown = services.filter((x) => x.set).map((x) => x.name);
+    const rows = shown.concat(given.filter((name) => !shown.includes(name))).map((name) => {
+      const info = services.find((x) => x.name === name);
+      const box = h('input', { type: 'checkbox', 'data-service': name, checked: given.includes(name), onchange: (ev) => {
+        const next = ev.target.checked ? given.concat(name) : given.filter((x) => x !== name);
+        if (next.length) n.service_keys = next; else delete n.service_keys;
+        commit();
+        renderAll();
+      } });
+      return h('label', { class: 'check' }, box, h('span', {}, ` ${info && info.label !== 'your own service' ? info.label : name}`,
+        info && info.set ? h('span', { class: 'muted', text: ` ${info.vars.join(', ')}` })
+          : h('span', { class: 'error' }, ' not saved on this computer. ', saveLink('Save it…', name))));
+    });
+    return [
+      h('h3', { text: 'Service keys' }),
+      ...rows,
+      h('p', { class: 'help' }, rows.length ? '' : 'None saved yet. ', saveLink('Add a service key…', null),
+        ' for Runpod, Modal, Vultr, AWS or any other service. Keys stay in your system\'s password store, and only the agents you tick get them.'),
+      given.length ? h('p', { class: 'help warn', text: 'This agent can use these accounts, and spend money on them.' }) : null,
+    ];
+  }
+
+  function saveLink(text, name) {
+    return h('a', { href: '#', text, onclick: (ev) => { ev.preventDefault(); vscode.postMessage({ type: 'saveKey', name, service: true }); } });
+  }
+
   function toolsField(n) {
     const list = Array.isArray(n.tools) ? n.tools : [];
     const err = h('span', { class: 'help error', id: 'tool-error' });
@@ -240,7 +293,7 @@
       h('button', { class: 'icon', title: 'Remove this tool', 'aria-label': `Remove ${shortLink(link)}`, text: '×',
         onclick: () => changed(list.filter((_, j) => j !== i)) })));
     return [
-      h('h3', { text: 'Tools (optional)' }),
+      h('h3', { text: 'More tools from GitHub (optional)' }),
       rows.length ? h('ul', { class: 'tools' }, rows) : null,
       h('div', { class: 'tool-add' }, input, h('button', { class: 'secondary', onclick: add, text: 'Add' })),
       err,
@@ -752,7 +805,8 @@
         h('option', { value: 'full', selected: n.context === 'full', text: 'The whole run on its line of work' }));
       parts.push(field('What it sees', ctxBox,
         'Only what it receives keeps its prompt small: the goal, the messages sent to it, and its own earlier replies.'));
-      parts.push(...toolsField(n));
+      if (!CHAT_APIS.includes(n.provider)) parts.push(accessField(n));
+      parts.push(...servicesField(n), ...toolsField(n));
       if (CHAT_APIS.includes(n.provider)) {
         const box = h('input', { type: 'checkbox', id: 'f-write', checked: n.can_write !== false,
           onchange: (ev) => { n.can_write = ev.target.checked; commit(); } });
@@ -950,6 +1004,9 @@
       renderAll();
     } else if (m.type === 'providers') {
       providers = m.providers;
+      if (selected && selected.kind === 'node') renderInspector();
+    } else if (m.type === 'services') {
+      services = Array.isArray(m.services) ? m.services : [];
       if (selected && selected.kind === 'node') renderInspector();
     } else if (m.type === 'models') {
       models[m.provider] = m.models || [];

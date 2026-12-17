@@ -489,8 +489,10 @@ CMD_SPECIAL = re.compile(r"[&|<>^%!]")  # what cmd.exe would act on, for a progr
 
 
 def can_ask(seat):
-    """Whether an agent may ask the human to run commands for it: it cannot run them all itself."""
-    return seat["kind"] in providers.NO_TOOL_KINDS or providers.allowed_commands(seat) is not None
+    """Whether an agent may ask the human to run commands for it: it cannot run them all itself, or its CLI's own
+    review may refuse one."""
+    return (seat["kind"] in providers.NO_TOOL_KINDS or providers.reviews_itself(seat)
+            or providers.allowed_commands(seat) is not None)
 
 
 def asked_commands(parsed):
@@ -517,8 +519,9 @@ def ask_note(bad):
             f"redirection, and at most {ASK_LIMIT} entries: {'; '.join(one_line(b, 100) for b in bad)}]") if bad else ""
 
 
-def run_asked(line, folder, timeout):
+def run_asked(line, folder, timeout, env=None):
     """Run one command line the human allowed, in folder, without a shell. Returns (exit code or None, output)."""
+    env = providers.clean_env() if env is None else env
     try:
         if os.name == "nt":  # Windows programs split their own command line, as they would in a terminal
             args, shell = line, False
@@ -532,16 +535,21 @@ def run_asked(line, folder, timeout):
         else:
             args, shell = shlex.split(line), False
         p = subprocess.run(args, shell=shell, cwd=str(folder), capture_output=True, text=True, encoding="utf-8",
-                           errors="replace", timeout=timeout, env=providers.clean_env(), stdin=subprocess.DEVNULL)
+                           errors="replace", timeout=timeout, env=env, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
         return None, f"it did not finish within {timeout}s and was stopped"
     except (OSError, ValueError) as e:
         return None, f"it could not start: {e}"
-    return p.returncode, (p.stdout or "") + (p.stderr or "")
+    return p.returncode, providers.hide_keys((p.stdout or "") + (p.stderr or ""), env)
 
 
-def run_all_asked(lines, folder, timeout):
-    return [(line, *run_asked(line, folder, timeout)) for line in lines]
+def run_all_asked(lines, folder, timeout, seat=None):
+    """Run the lines an agent asked for, with the service keys its seat was given."""
+    try:
+        env = providers.command_env(seat or {})
+    except TurnError as e:
+        return [(line, None, f"it was not started: {e}") for line in lines]
+    return [(line, *run_asked(line, folder, timeout, env)) for line in lines]
 
 
 def ran_text(results, folder):
@@ -569,7 +577,7 @@ def pending_asks(run_dir):
 # ---------------------------------------------------------------- one agent turn
 
 def do_turn(seat_name, team, settings, msgs, run_dir, meta, turn_no):
-    seat = providers.resolve(seat_by_name(team, seat_name))
+    seat = providers.ready(seat_by_name(team, seat_name))
     kind = seat["kind"]
     adapter = providers.ADAPTERS[kind]
     choices = [n for n in seat_names(team) if n != seat_name] + [HUMAN]
@@ -581,7 +589,8 @@ def do_turn(seat_name, team, settings, msgs, run_dir, meta, turn_no):
     asks = can_ask(seat)
     if kind in providers.NO_TOOL_KINDS:
         prompt += NO_TOOLS.format(write_rule=WRITE_RULE if writes_files else READ_ONLY_RULE,
-                                  snapshot=snapshot(workspace, seat.get("snapshot_chars", 60000))) + providers.ASK_NOTE
+                                  snapshot=snapshot(workspace, seat.get("snapshot_chars", 60000)))
+        prompt += providers.ASK_NOTE + providers.service_note(seat)
     else:
         prompt += providers.limits_note(seat)
     error, refused, total = None, False, 0.0
@@ -619,8 +628,8 @@ def do_turn(seat_name, team, settings, msgs, run_dir, meta, turn_no):
     raise TurnError(f"{error} (twice)" if refused else f"reply was malformed twice: {error}")
 
 
-REFUSED_RETRY = ("\n\nYOUR PREVIOUS TURN ENDED EARLY: {error}.\nThis seat cannot run that. Do the work with your "
-                 "file tools only (listing, reading and writing files), then send the JSON object. If your task "
+REFUSED_RETRY = ("\n\nYOUR PREVIOUS TURN ENDED EARLY: {error}.\nYou cannot run that yourself. Do the work without "
+                 "it (your file tools list, read and write files), then send the JSON object. If your task "
                  'needs that command, put it in "ask_to_run" as described above, and the human is asked.')
 MALFORMED_RETRY = ("\n\nYOUR PREVIOUS REPLY WAS REJECTED: {error}.\nDo not redo the work. Send the JSON object again in "
                    "the required form, with the same message (and the same files, if you sent any).")
@@ -755,7 +764,8 @@ def run_allowed(last, msgs, chat, run_dir, meta, state):
 def run_for(seat_name, lines, chat, run_dir, meta):
     folder = workspace_of(run_dir, meta)
     say_line(f"running for {seat_name}: {'; '.join(lines)}")
-    results = run_all_asked(lines, folder, meta["settings"].get("check_timeout_seconds", 600))
+    results = run_all_asked(lines, folder, meta["settings"].get("check_timeout_seconds", 600),
+                            seat_by_name(meta["team"], seat_name))
     rec = chat.append(SYSTEM, seat_name, "continue", ran_text(results, folder), ran=[c for _, c, _ in results])
     say_line(f"#{rec['id']} orchestrator -> {seat_name}: ran it (exit {', '.join(str(c) for _, c, _ in results)})")
 

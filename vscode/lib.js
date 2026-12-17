@@ -308,6 +308,12 @@ function isKeyName(name) {
   return /^[a-z0-9][a-z0-9_-]{0,31}$/.test(String(name || ''));
 }
 
+/** The environment variable names in a text (one or more, separated by spaces or commas), or null. */
+function varNames(text) {
+  const names = String(text || '').split(/[\s,]+/).filter(Boolean);
+  return names.length && names.every((n) => /^[A-Za-z_][A-Za-z0-9_]{1,63}$/.test(n)) ? names : null;
+}
+
 /** A GitHub gist link (or a bare gist id), as `legion graph open` accepts. */
 function isGistLink(text) {
   const t = String(text || '').trim();
@@ -319,5 +325,5 @@ module.exports = {
   HUMAN, legionHome, runsDir, cliCandidates, readJson, parseChat, readRun, listRuns, runState, seatSpec,
   modelLabel, knownDefaults, seatModels, seatModelText,
   defaultRoles, uniqueName, seatNameError, suggestProvider, shorten, toTerminal, isInside, dirSize, humanSize,
-  isKeyName, isGistLink, unansweredMessage, knowledgePath,
+  isKeyName, varNames, isGistLink, unansweredMessage, knowledgePath,
 };

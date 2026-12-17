@@ -1,5 +1,5 @@
-"""Claude seats start lean: only the built-in tools the work needs, none of the user's MCP servers or skills, and a
-system prompt that stays the same from turn to turn so the API can read it from the prompt cache."""
+"""Claude seats with basic access are lean: only the built-in tools the work needs, none of the user's MCP servers or
+skills. Every Claude seat has a system prompt that stays the same from turn to turn so the API can read it from the prompt cache."""
 import shutil
 import sys
 import unittest
@@ -43,8 +43,8 @@ class LeanClaude(unittest.TestCase):
     def tools_given(self, cmd):
         return cmd[cmd.index("--tools") + 1].split(",")
 
-    def test_default_seat_is_lean(self):
-        cmd = self.command()
+    def test_a_basic_seat_is_lean(self):
+        cmd = self.command(access="basic")
         for flag in providers.LEAN_CLAUDE_FLAGS:
             self.assertIn(flag, cmd)
         self.assertEqual(self.tools_given(cmd), providers.LEAN_CLAUDE_TOOLS)
@@ -65,10 +65,12 @@ class LeanClaude(unittest.TestCase):
         self.assertIn("--disable-slash-commands", cmd)
         self.assertNotIn("mcp__docs__search", self.tools_given(cmd))
 
-    def test_lean_false_keeps_the_whole_setup(self):
-        cmd = self.command(lean=False)
-        for flag in providers.LEAN_CLAUDE_FLAGS + ["--tools"]:
-            self.assertNotIn(flag, cmd)
+    def test_the_whole_setup_is_kept_by_default_and_with_lean_false(self):
+        for seat in ({}, {"access": "full"}, {"lean": False}):
+            cmd = self.command(**seat)
+            for flag in ("--strict-mcp-config", "--disable-slash-commands", "--tools"):
+                self.assertNotIn(flag, cmd)
+            self.assertIn(providers.STEADY_FLAG, cmd)  # costs no tool, and the prompt cache needs it
 
     def test_builtin_tools_and_effort(self):
         cmd = self.command(builtin_tools="default", effort="medium")

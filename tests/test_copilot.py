@@ -142,7 +142,7 @@ class CopilotTurn(TempHome):
 
 class CopilotSeat(TempHome):
     def test_what_it_may_run(self):
-        seat = providers.resolve({"provider": "copilot"})
+        seat = providers.resolve({"provider": "copilot", "access": "basic"})
         self.assertEqual(providers.allowed_commands(seat), ["python", "py", "pytest", "node"])
         note = providers.limits_note(seat)
         self.assertIn("only commands that start with python, py, pytest, node. Any other command is refused.", note)

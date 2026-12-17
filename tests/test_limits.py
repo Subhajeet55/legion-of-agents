@@ -21,16 +21,16 @@ AGY_OK = json.dumps({"event": "result", "result": {"status": "SUCCESS", "structu
 
 class Notes(TempHome):
     def test_each_cli_is_told_what_it_may_run(self):
-        claude = providers.limits_note(providers.resolve({"provider": "claude"}))
+        claude = providers.limits_note(providers.resolve({"provider": "claude", "access": "basic"}))
         self.assertIn("only commands that start with python, py, pytest, node", claude)
         self.assertNotIn("ends your turn", claude)
-        gemini = providers.limits_note(providers.resolve({"provider": "gemini"}))
+        gemini = providers.limits_note(providers.resolve({"provider": "gemini", "access": "basic"}))
         self.assertIn("cannot run shell commands here, not even to list", gemini)
         self.assertIn("ends your turn with no reply", gemini)
         allowed = providers.limits_note(providers.resolve(
             {"provider": "gemini", "settings": {"permissions": {"allow": ["command(python)", "read_file(/x)"]}}}))
         self.assertIn("only commands that start with python.", allowed)
-        self.assertEqual(providers.limits_note(providers.resolve({"provider": "codex"})), "")
+        self.assertEqual(providers.limits_note(providers.resolve({"provider": "codex", "access": "basic"})), "")
         self.assertEqual(providers.limits_note(providers.resolve({"provider": "claude", "allowed_tools": ["Bash"]})), "")
 
 

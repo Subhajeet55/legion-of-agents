@@ -596,6 +596,9 @@ def cmd_open_shared(args):
         for r in info["removed"]:
             print(f"  {r['node']}: {r['setting']} = {json.dumps(r['value'])[:80]}")
         print(dim("  (open it again with --keep-settings to keep them)"))
+    if not any(r["setting"] == "access" for r in info["risky"]):
+        print("Its agents have basic access: files and a few commands, and none of your connectors or service keys. "
+              "You can give one more in the graph editor, once you have read its task.")
     if info["commands"]:
         print(yellow("It runs these commands in your project folder:"))
         for c in info["commands"]:
@@ -797,7 +800,53 @@ def auth_status():
                                "key_set": keys[key_name]["set"], "key_where": keys[key_name]["where"]}
     out["providers"]["openrouter"] = {"key": "openrouter", "key_set": keys["openrouter"]["set"],
                                       "key_where": keys["openrouter"]["where"], "detail": status["openrouter"][1]}
+    out["services"] = keystore.service_status()
     return out
+
+
+def print_services(services):
+    print(bold("Services agents can use") + dim("   (each agent gets only the keys you give it)"))
+    for s in [s for s in services if s["set"]]:
+        state = green("saved") if s["stored"] else green("set") + dim(f" ({s['where']})")
+        print(f"  {s['name']:<12} {state:<30} {dim(', '.join(s['vars']))}")
+    rest = [s["name"] for s in services if not s["set"]]
+    if rest:
+        print(dim(f"  not saved: {', '.join(rest)}"))
+    print(dim("  Any other service: legion auth set NAME --env ITS_API_KEY"))
+
+
+def save_service_key(args):
+    """legion auth set runpod, or: legion auth set NAME --env VAR [VAR ...]. Asks for each variable, or reads them from
+    stdin, one line each, in order."""
+    names = args.env or keystore.services()[args.name]
+    err = keystore.vars_error(names)
+    if err:
+        raise SystemExit(err)
+    info = keystore.SERVICES.get(args.name, {})
+    if args.stdin:
+        values = sys.stdin.read().split()
+    elif interactive():
+        if info.get("url"):
+            print(dim(f"Create one at {info['url']}"))
+        values = [read_secret(f"{var} (input hidden): ") for var in names]
+    else:
+        raise SystemExit("no terminal to type the key into; pipe it in with --stdin")
+    if len(values) != len(names) or not all(values):
+        raise SystemExit(f"nothing saved: {args.name} needs {len(names)} value{'s' if len(names) > 1 else ''}, "
+                         f"for {', '.join(names)}")
+    try:
+        where = keystore.save_service(args.name, dict(zip(names, values)))
+    except keystore.KeyStoreError as e:
+        raise SystemExit(str(e))
+    also = [v for v in names if keystore.env_value(v)]
+    warning = f"note: {', '.join(also)} is also set in your environment, and that is used before the saved key" if also else None
+    if args.json:
+        emit({"name": args.name, "saved": True, "where": where, "warning": warning, "vars": names})
+        return
+    print(green(f"Saved the {args.name} key in {where}."))
+    print(dim(f"Give it to an agent: tick it under Service keys in the graph editor, or add \"service_keys\": [\"{args.name}\"]."))
+    if warning:
+        print(yellow(warning))
 
 
 def cmd_auth(args):
@@ -805,11 +854,13 @@ def cmd_auth(args):
     if action == "keys":
         keys = [dict(k, stored=bool(k["set"] and keystore.stored(k["name"]))) for k in keystore.status()]
         if args.json:
-            emit({"store": keystore.backend_text(), "keys": keys})
+            emit({"store": keystore.backend_text(), "keys": keys, "services": keystore.service_status()})
             return
         for k in keys:
             state = (green("saved") if k["stored"] else green("set") + dim(f" ({k['where']})")) if k["set"] else dim("not saved")
             print(f"  {k['name']:<12} {state:<30} {dim(k['label'])}")
+        print()
+        print_services(keystore.service_status())
         print(dim(f"\nSaved keys are kept in {keystore.backend_text()}."))
         return
     if action == "status":
@@ -830,6 +881,8 @@ def cmd_auth(args):
         others = [k for k in st["keys"] if k["name"] not in keystore.KNOWN and k["set"]]
         if others:
             print(f"  {'other keys':<11} " + ", ".join(k["name"] for k in others))
+        print()
+        print_services(st["services"])
         gh = st["github"]
         print(bold("\nGitHub") + dim("   (for sharing graphs)"))
         if gh.get("signed_in"):
@@ -838,12 +891,15 @@ def cmd_auth(args):
         else:
             print("  not signed in" + (f" ({gh['error']})" if gh.get("error") else "") + dim("   sign in: legion auth login github"))
         print(dim(f"\nKeys are kept in {st['store']}, never in config or graph files."))
-        print(dim("Save one:  legion auth set anthropic|openai|gemini|openrouter|NAME"))
+        print(dim("Save one:  legion auth set anthropic|openai|gemini|openrouter|runpod|modal|vultr|...|NAME"))
         return
     if action == "set":
         err = keystore.name_error(args.name)
         if err:
             raise SystemExit(err)
+        if args.env or args.name in keystore.services():
+            save_service_key(args)
+            return
         if args.stdin:
             value = sys.stdin.read().strip()
         elif interactive():
@@ -881,7 +937,7 @@ def cmd_auth(args):
             if not confirm(f"Remove the saved {args.name} key?"):
                 print("kept")
                 return
-        removed = keystore.remove(args.name)
+        removed = (keystore.remove_service if args.name in keystore.services() else keystore.remove)(args.name)
         if args.json:
             emit({"name": args.name, "removed": removed})
             return
@@ -1041,8 +1097,11 @@ def main(argv=None):
     with_json(asub.add_parser("status", help="what is signed in and which keys are saved (the default)"))
     with_json(asub.add_parser("keys", help="only the API keys (quick: checks no sign-ins)"))
     q = with_json(asub.add_parser("set", help="save an API key (typed hidden, or piped in with --stdin)"))
-    q.add_argument("name", help="anthropic, openai, gemini, openrouter, github, or a name of your own")
-    q.add_argument("--stdin", action="store_true", help="read the key from stdin")
+    q.add_argument("name", help="a model provider (anthropic, openai, gemini, openrouter), github, a service agents use "
+                                f"({', '.join(keystore.SERVICES)}), or a name of your own")
+    q.add_argument("--env", nargs="+", metavar="VAR", help="for any other service: the environment variable(s) its tools "
+                                                           "read the key from, such as ACME_API_KEY")
+    q.add_argument("--stdin", action="store_true", help="read the key from stdin (a service with several: one per line)")
     q = with_json(asub.add_parser("remove", help="delete a saved key (asks first)"))
     q.add_argument("name")
     q.add_argument("--yes", action="store_true")

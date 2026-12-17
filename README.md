@@ -25,7 +25,7 @@ Team for this run
 [20:25:41] run finished. `legion show` prints the whole chat.
 ```
 
-(The refused call is the safety limit at work: Claude may run only allowed commands unattended, so it wrote the file with its edit tool instead.)
+(The refused call comes from [basic access](#basic-access), which this run used: Claude may then run only a few commands, so it wrote the file with its edit tool instead.)
 
 New to it? The [tutorial](#tutorial-your-first-project-in-vs-code) builds a small app with a team of models, step by step, in VS Code.
 
@@ -158,13 +158,14 @@ Click **lead**. In the panel on the right:
 - **Model provider** is the program that runs this agent. The list shows which providers are ready.
 - **Model**: leave it empty for the provider's default, or pick one from the list. The empty box names the default when Legion knows it.
 - **Effort** (Claude, Codex, Gemini and Copilot agents): how long the model thinks before it answers. Leave it on the default, or pick a level. Higher is better on hard work but uses more tokens. The node then shows it, for example **codex · gpt-6.2-astra · medium effort**.
+- **Can use**: everything the agent's own app has (the default), or basic: files and a few commands. See [What each agent may use and do](#what-each-agent-may-use-and-do).
 - **Task** says what this agent does. The template's tasks already fit this tutorial, so read them but leave them as they are.
 
 ![The lead's panel: Model provider claude (ready), Model left empty for claude's default, Signs in with your subscription, and its task](docs/tutorial/step5-lead-panel.png)
 
 Do the same for **builder** and **tester**. The template starts with claude for lead, gemini for builder and codex for tester. If only one provider is ready, choose it for all three: one model in three roles still works, because each agent gets its own task.
 
-The tester has to run the tests. Claude, Codex and Copilot may run Python themselves, so they make good testers. Gemini and models from OpenRouter or Ollama cannot run programs themselves. If one of them is the tester, it asks you in the chat, and the run runs the command for it once you allow it (see [When an agent asks to run a command](#when-an-agent-asks-to-run-a-command)).
+The tester has to run the tests. Claude, Codex, Gemini and Copilot run programs themselves, so any of them makes a good tester. Models from OpenRouter or Ollama cannot. If one of them is the tester, it asks you in the chat, and the run runs the command for it once you allow it (see [When an agent asks to run a command](#when-an-agent-asks-to-run-a-command)).
 
 ### Step 6: Add the knowledge base
 
@@ -247,7 +248,7 @@ Each run also keeps a record in its own folder, under `~/.legion/runs` (on Windo
 | **Run** is greyed out | Fix the problems listed at the bottom of the panel first. |
 | *there is no file or folder RULES.md* | Keep `RULES.md` in the same folder as the graph file, or remove it with **×** and add it again with **Add files…**. |
 | The badge says *paused* | The run reached its turn limit or was stopped. Send a message, or click **Resume**. |
-| An agent says a command was refused | Unattended agents may run only some commands. See [What each agent may do unattended](#what-each-agent-may-do-unattended). |
+| An agent says a command was refused | Its own app's review refused it, or the agent has basic access. See [What each agent may use and do](#what-each-agent-may-use-and-do). |
 | The badge says *waiting for your OK* | An agent asked to run a command. Read it in the chat, then click **Run it**, **Always run it in this run** or **Don't run it**. |
 
 ## Graphs: you decide where each result goes
@@ -327,7 +328,7 @@ Any agent node can list GitHub repositories as tools, for example a command-line
 
 - **When the run starts**, each tool is downloaded into the run's own `tools/` folder. It is pinned to the commit it got and has no git history. A link that cannot be downloaded stops the run before any model is called.
 - **The agent is told** where each tool is and what its README (or `SKILL.md`) says. It gets read access to the tools folder, through `--add-dir` for Claude, Codex and Antigravity. Chat-API agents (Ollama, OpenRouter) cannot run programs, so they get the README as reference.
-- **Legion of Agents installs and runs nothing itself.** The agent decides how to use a tool, within the same limits it has without tools. For example, an unattended Claude seat may run only `python`, `py`, `pytest` and `node` unless you change its `allowed_tools`.
+- **Legion of Agents installs and runs nothing itself.** The agent decides how to use a tool, within the same limits it has without tools (see [What each agent may use and do](#what-each-agent-may-use-and-do)).
 - **When the run finishes, you are asked** whether to delete the downloaded tools: in the terminal as a yes/no question, and in VS Code as Delete/Keep. Nothing is deleted without a yes. If you reopen the run later, the tools are downloaded again. `legion tools` lists the runs that still hold tools, and `legion tools clean RUN` (or `--finished`) deletes them, after asking.
 
 Only public repositories work, and git must be installed. A link with a branch name that contains `/` is not supported. Add only repositories you trust: the agent reads their instructions and may run their code.
@@ -402,6 +403,24 @@ The names are `anthropic`, `openai`, `gemini`, `openrouter`, or one of your own 
 - **Subscription seats never see API keys.** The agent CLIs get none of the key variables above, even when they are set in your environment. Claude Code, for one, would otherwise quietly switch to billing your API key. The single exception is the key an API-key seat signs in with.
 - **Which variable each CLI reads**: Claude Code `ANTHROPIC_API_KEY`; Codex `CODEX_API_KEY`; Antigravity `GEMINI_API_KEY`, in its Gemini API mode (`modelProvider: "gemini"`, set for that call only).
 
+### Keys for the services agents use
+
+Agents can also work with cloud and web services: rent a GPU, deploy a site, download a dataset. Save the service's key once, then choose which agents get it.
+
+```
+legion auth set runpod                        asks for RUNPOD_API_KEY
+legion auth set modal                         asks for MODAL_TOKEN_ID and MODAL_TOKEN_SECRET
+legion auth set acme --env ACME_API_KEY       any other service, with the variable its tools read
+legion auth keys                              what is saved, never the values
+```
+
+- **Any service works.** Legion knows the variable names for Runpod, Modal, Vultr, AWS, DigitalOcean, Hetzner, Cloudflare, Fly.io, Netlify, Hugging Face, Replicate, Weights & Biases and Kaggle. For any other, give the name from its docs with `--env`.
+- **Give it to an agent** by ticking it under **Service keys** in the graph editor, or with `"service_keys": ["runpod"]` on a graph agent or team seat. Only the name goes in the file. The agent's commands, and the ones you allow for it, run with the key in their environment.
+- **Agents you did not give it to do not see it**, even when the variable is already set in your environment. This covers environment variables only: a service you signed in to with its own tool (such as `modal token set`, which writes `~/.modal.toml`) works for any agent that can run that tool.
+- **If an agent prints a key**, Legion replaces it with `[RUNPOD_API_KEY hidden]` in the chat and the run's files. Files the agent writes are not checked.
+- **An agent with a key can spend that account's money.** It is told to ask you first, but that is an instruction, not a lock. Set a spending limit at the service, or use a key with few permissions.
+- The service's command-line tool or library has to be installed on your computer.
+
 OpenRouter's free models allow 20 requests a minute, and 50 a day until the account has bought 10 credits (then 1,000 a day). Each agent turn is one request. `legion providers` shows how many free requests you have left today.
 
 Use OpenRouter model IDs exactly as `legion models openrouter` prints them, `:free` included. OpenRouter answers a name it does not list exactly with a model it picks, which can be the paid version, so a run or `setup` with such a name stops and suggests the exact IDs. A paid model gets a note before the run (in VS Code, the run waits until you choose Start), and each paid turn prints what it cost.
@@ -412,14 +431,15 @@ With API keys you pay per token; with subscriptions the same tokens count agains
 
 | Seat | One turn |
 |---|---|
-| Claude, Opus 5.5 | $0.20 to $0.35 before lean seats (below) |
+| Claude, Opus 5.5, with everything its app has | $0.20 to $0.47 |
+| Claude, Opus 5.5, with basic access | about $0.02 for a short turn |
 | Codex, gpt-6.2-astra at `high` effort | $0.40 to $0.70 (estimated: Codex prints only a total) |
 | Gemini 4 Hydrogen | $0.07 to $0.15 |
 | A small OpenRouter model | under $0.001 |
 
 A five-turn run (a lead, a builder and a tester) came to about $1.25. What brings the cost down:
 
-- **Lean Claude seats (the default).** Each Claude turn is a new Claude Code session. With your own setup it loads every MCP server, skill and built-in tool you have (319 tools here) and rewrites about 18K tokens of prompt cache every turn, the largest part of its cost. A lean seat gets only `Read`, `Edit`, `Write`, `Glob`, `Grep` and `Bash` (plus any tool its `allowed_tools` name), no MCP servers or skills, and a system prompt that stays the same between turns, so the API reads it from the cache. Measured on Opus 5.5, a short turn cost $0.017 instead of $0.15 to $0.37. Set `"lean": false` on a seat for your whole Claude Code setup, or `builtin_tools` for your own list. Options an older Claude Code lacks are left out.
+- **Basic access for Claude agents that need no more.** Each Claude turn is a new Claude Code session. With everything it has, it loads the descriptions of every MCP server, skill and built-in tool you use (about 330 tools here) and writes around 20K tokens or more to the prompt cache every turn, the largest part of its cost. With basic access it gets only `Read`, `Edit`, `Write`, `Glob`, `Grep` and `Bash`, so nearly all of its prompt is read from the cache. Measured on Opus 5.5, a short turn cost $0.017 instead of $0.19. An agent that only plans, or writes and tests code, rarely needs the rest.
 - **A cheaper model where it is enough.** Per million tokens, gpt-6.2-astra costs $8 in and $40 out, gpt-6.2-sol $2 and $10; Claude Sonnet 5.5 costs half of Opus 5.5. A lead that only hands out work and reads reports rarely needs the largest model.
 - **Lower effort.** Reasoning tokens are billed as output. Codex seats default to `high`; `"effort": "medium"` or `"low"` uses fewer. Claude, Gemini and Copilot seats take `effort` too. In the graph editor, it is each agent's **Effort** box.
 - **Less history.** Each turn resends the conversation: the last `history_full_messages` messages (default 30) in full, older ones cut to 300 characters. In a 33-message run, 8 instead of 30 cut the lead's history by 39%, but the agent then sees less of what happened earlier.
@@ -438,7 +458,7 @@ legion graph shared [--user NAME]         your shared graphs, or someone's publi
 
 - **Signing in**: Legion of Agents uses the GitHub CLI's sign-in when `gh` is installed and signed in. Otherwise `auth login github` asks for a token that may only create gists, and keeps it like an API key. In VS Code, the editor's own GitHub sign-in is used.
 - **Sharing asks first** (or takes `--yes`), and refuses a graph with problems or anything that looks like a key. Sharing the same file again updates its gist. GitHub cannot turn a secret gist public, so `--public` on a graph shared secretly makes a new link.
-- **Opening someone's graph runs nothing.** It saves the file and lists the commands its checks run, the tools its agents download, and the agents that use API keys. Settings that could run other programs or send your keys elsewhere (`exe`, `extra_args`, permissions, `base_url`, `host`, `headers`, `key` and the like) are removed, unless you open it with `--keep-settings`. Read the agents' tasks before you run it: they are prompts written by someone else.
+- **Opening someone's graph runs nothing.** It saves the file and lists the commands its checks run, the tools its agents download, and the agents that use API keys. Settings that could run other programs or send your keys elsewhere (`exe`, `extra_args`, permissions, `service_keys`, `base_url`, `host`, `headers`, `key` and the like) are removed, unless you open it with `--keep-settings`. Its agents get basic access, so a stranger's instructions do not reach your MCP servers and connectors; change that in the graph editor for an agent whose task you have read. Read the agents' tasks before you run it: they are prompts written by someone else.
 
 ## Commands
 
@@ -549,36 +569,62 @@ Optional settings per seat (each provider has working defaults):
 |---|---|---|
 | `model` | all | Model id; leave it out for the CLI's default. |
 | `auth`, `key` | `auth`: claude, codex, gemini; `key`: all | `subscription` (default) or `api-key`; the name of the saved key to use (default: the provider's). |
+| `access` | claude, codex, gemini, copilot | `full` (the default): everything the CLI has. `basic`: files and a few commands. A seat that sets any of the permission options below, and no `access`, gets `basic`. |
+| `service_keys` | all | The services whose saved keys this agent's commands get, such as `["runpod"]`. |
 | `exe`, `extra_args` | CLIs | Commands or paths to try (first found wins); extra arguments for that CLI. |
 | `allowed_tools`, `disallowed_tools`, `permission_mode` | claude | Tool permission rules, such as `Bash(python:*)`. |
-| `lean`, `builtin_tools`, `effort` | claude | `false` for your whole Claude Code setup (default `true`: see [What a run costs](#what-a-run-costs-and-how-to-spend-less)); the built-in tools it gets, as a list or `"default"` for all; `--effort`. |
-| `sandbox`, `effort` | codex | `--sandbox` mode (default `workspace-write`); reasoning effort (default `high`). |
-| `allow_tools`, `deny_tools`, `effort` | copilot | `--allow-tool` and `--deny-tool` rules, such as `shell(python:*)` or `write`; `--reasoning-effort`. |
-| `mode`, `effort`, `settings` | gemini | `--mode` (default `accept-edits`), `--effort`, and an agy settings object for that call only. |
+| `lean`, `builtin_tools`, `effort` | claude | `true` for none of your MCP servers and skills, and only the built-in tools a coding agent needs (the default with basic access); the built-in tools it gets, as a list or `"default"` for all; `--effort`. |
+| `sandbox`, `auto_review`, `effort` | codex | `--sandbox` mode (default `workspace-write`); whether Codex reviews what may run outside it (`--approve-for-me`); reasoning effort (default `high`). |
+| `allow_tools`, `deny_tools`, `auto_review`, `builtin_mcps`, `effort` | copilot | `--allow-tool` and `--deny-tool` rules, such as `shell(python:*)` or `write`; `--assisted-approval`; its built-in GitHub tools; `--reasoning-effort`. |
+| `mode`, `effort`, `settings` | gemini | `--mode` (default `auto`; `accept-edits` with basic access), `--effort`, and an agy settings object for that call only. |
 | `host`, `options`, `think` | ollama | Server address; model options such as `num_ctx`; thinking on or off. |
 | `base_url`, `api_key_env`, `response_format`, `extra_body`, `headers`, `temperature` | openrouter, openai-compatible | API address; a variable holding the key (used before the saved key); `json_schema`, `json_object` or `none`; extra request fields and headers. |
 | `can_write`, `snapshot_chars` | chat APIs | Whether the model may write files; how much of the folder goes into its prompt. |
 
 `setup` and `--seat` pick the right `response_format` for each OpenRouter model from OpenRouter's model list.
 
-## What each agent may do unattended
+## What each agent may use and do
 
-Nobody approves their actions, so each seat is limited. Each agent's prompt says which commands it may run, so it does not waste its turn on refused ones:
+### Everything its own app has (the default)
 
-- **Claude**: edits files (`--permission-mode acceptEdits`) and runs only the shell commands in `allowed_tools` (by default `python`, `py`, `pytest` and `node`). Anything else is refused, and the watcher prints a note for each refused call. Its PowerShell tool is turned off so every command goes through that allowlist. Allowing `python` lets it run any Python code. It starts lean: none of your MCP servers or skills, and only the built-in tools the work needs.
-- **Codex**: `--sandbox workspace-write`, so it writes only inside the shared folder, with no approvals. Runs are `--ephemeral`, so they do not fill your Codex history.
+Claude, Codex, Gemini and Copilot agents work as they do when you use them yourself: all their built-in tools, the shell, web search and page fetching, and the MCP servers, connectors, plugins and skills you set up in them. What that includes depends on the app. Copilot, for one, fetches pages but has no search tool.
+
+When you use them yourself, they ask you before risky actions. In a run nobody is there to answer, so each app's own automatic review decides instead:
+
+| Agent | Review | Legion runs it with |
+|---|---|---|
+| Claude | Claude Code's auto mode | `--permission-mode auto` |
+| Codex | A reviewer for anything outside the `workspace-write` sandbox | `--approve-for-me` |
+| Gemini | Antigravity's auto mode | `--mode auto` |
+| Copilot | Copilot's safety judge | `--assisted-approval` |
+
+Legion never adds the options that skip every check.
+
+- **Know what this means.** A reviewer is a model, and it can be wrong. These agents can act through the accounts you connected to their apps, such as your mail or files. Use basic access where the work does not need them.
+- **Each agent is told to ask you first** before anything that costs money, sends or publishes something, or changes something outside its folder, unless you already told it to do exactly that. This is an instruction it follows, not a lock.
+- **An older CLI without such a review** gets basic access, and the watcher says so. Update the CLI for the rest.
+
+### Basic access
+
+Choose **Basic** under **Can use** in the graph editor, or set `"access": "basic"`. It costs less with Claude, and it is what the agents of a [shared graph](#sharing-graphs) start with. Each agent's prompt says which commands it may run, so it does not waste its turn on refused ones:
+
+- **Claude**: edits files (`--permission-mode acceptEdits`) and runs only the shell commands in `allowed_tools` (by default `python`, `py`, `pytest` and `node`). Anything else is refused, and the watcher prints a note for each refused call. Its PowerShell tool is turned off so every command goes through that allowlist. Allowing `python` lets it run any Python code. It gets none of your MCP servers or skills, and only the built-in tools a coding agent needs.
+- **Codex**: `--sandbox workspace-write`, so it writes only inside the shared folder and its commands have no network, with no approvals.
 - **Gemini (agy)**: `--mode accept-edits` edits files in the shared folder; shell commands are refused, since nobody can approve them. agy then ends the agent's turn with no reply, so the agent is told this in its prompt, and if it tries anyway it gets one retry that names the refused command. agy ignores allow rules given for one session (`--settings`) when it runs headless, so Gemini runs commands only by asking you (below).
 - **Copilot**: edits files (`--allow-tool write`) and runs only the shell commands its `allow_tools` allow (by default `python`, `py`, `pytest` and `node`), plus commands Copilot knows only read. Anything else is refused, Copilot carries on without it, and the watcher prints a note for each refused call. Its built-in GitHub tools are turned off (`--disable-builtin-mcps`), since they would act as your own GitHub account. Short prompts go on the command line; a prompt too long for one goes into a temporary file that Copilot reads, deleted after the turn.
-- **Chat-API seats**: no tools at all. They see the folder only as pasted text and change it only through the watcher's path checks.
+
+Chat-API seats (OpenRouter, Ollama and others) have no tools at all, so `access` does not apply to them. They see the folder only as pasted text and change it only through the watcher's path checks.
+
+Codex runs are `--ephemeral`, so they do not fill your Codex history.
 
 Every call counts against that account's limits. Keep `max_turns` low until you trust a setup.
 
 ### When an agent asks to run a command
 
-An agent that cannot run a command itself can ask you: Gemini, a chat-API model, or Claude or Copilot for a program outside their list. Codex never asks, since it runs commands in its sandbox. The agent adds `"ask_to_run": ["python -m unittest -q"]` to its reply, and the run pauses:
+An agent can ask you to run a command: one its app's review refused, one that costs money, or any command for an agent that cannot run it itself (a chat-API model, or an agent with basic access; Codex with basic access does not ask). The agent adds `"ask_to_run": ["python -m unittest -q"]` to its reply, and the run pauses:
 
 - The chat panel shows the exact command lines with three buttons: **Run it**, **Always run it in this run** and **Don't run it**. The badge says *waiting for your OK*. In a terminal, use `legion allow` or `legion deny`.
-- **Nothing runs until you answer.** If you allow it, the watcher runs those exact lines in the agent's folder, or in its branch's copy. It runs them one at a time, without a shell, with the check timeout and without your API keys in the environment. The output goes into the chat and to the agent, which then takes its next turn. Running them is not an agent turn.
+- **Nothing runs until you answer.** If you allow it, the watcher runs those exact lines in the agent's folder, or in its branch's copy. It runs them one at a time, without a shell, with the check timeout. The environment holds the service keys you gave that agent, and no others. The output goes into the chat and to the agent, which then takes its next turn. Running them is not an agent turn.
 - **Always run it in this run** remembers those exact lines for that agent, so the next time it asks for one of them it runs without asking. Nothing is remembered after the run.
 - **Don't run it** tells the agent to finish without it and to say what should be run.
 - Only what the agent asked for can run. Each entry must be one simple command that starts with a program's name: lines with `&&`, `;`, `|`, redirection or `$(...)` are refused, and the agent is told so. At most three lines at a time.
