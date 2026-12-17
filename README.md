@@ -31,18 +31,17 @@ New to it? The [tutorial](#tutorial-your-first-project-in-vs-code) builds a smal
 
 ## Install
 
-You need Git and Python 3.10 or newer. No other Python packages are needed.
+You need Python 3.10 or newer. No other Python packages are needed. [Tools from GitHub](#tools-from-github), which the ready-made teams use, also need Git.
 
 ```
-git clone https://github.com/Subhajeet55/legion-of-agents.git
-cd legion-of-agents
-python -m pip install .
+python -m pip install legion-of-agents
 ```
 
-That gives you the `legion` command. Check it with `legion --version`.
+That gives you the `legion` command. Check it with `legion --version`. To update later, run `python -m pip install --upgrade legion-of-agents`.
 
-- On macOS with Homebrew's Python, and on recent Linux, pip may refuse with *externally-managed-environment*. Then install [pipx](https://pipx.pypa.io) and run `pipx install .` in the same folder. It puts `legion` on your PATH too.
+- On macOS with Homebrew's Python, and on recent Linux, pip may refuse with *externally-managed-environment*. Then install [pipx](https://pipx.pypa.io) and run `pipx install legion-of-agents`. It puts `legion` on your PATH too.
 - If your terminal says `legion` is not found, pip put it in a folder that is not on your PATH (pip's warning names the folder). Add that folder to PATH, or use `python -m legion_of_agents` in place of `legion`.
+- For the newest code, before it is released: `python -m pip install git+https://github.com/Subhajeet55/legion-of-agents`.
 
 Next, `legion providers` shows which LLM tools you already have. You need at least one, signed in: [Providers](#providers) says how to install each.
 
@@ -50,8 +49,8 @@ Next, `legion providers` shows which LLM tools you already have. You need at lea
 
 It is not on the Marketplace yet. Get the `.vsix` file in one of two ways:
 
-- **Download it.** On the repository's GitHub page, open **Actions**, click the newest **CI** run with a green check, and under **Artifacts** download **vscode-extension**. Unzip it to get `legion-of-agents-0.1.0.vsix`. You must be signed in to GitHub, and a run's artifacts are deleted after 90 days.
-- **Build it.** This needs [Node.js](https://nodejs.org) 18 or newer:
+- **Download it** from the [latest release](https://github.com/Subhajeet55/legion-of-agents/releases/latest), under **Assets**.
+- **Build it.** This needs [Node.js](https://nodejs.org) 18 or newer, and a copy of the repository:
   ```
   cd vscode
   npx @vscode/vsce@3 package --no-dependencies
@@ -120,7 +119,7 @@ You need:
 
 Note which providers are ready. You choose among them in step 5.
 
-![The Legion view in the activity bar, with the Check Providers list open: claude, codex, gemini, copilot, ollama and openrouter are ready](docs/tutorial/step2-check-providers.png)
+![The Legion view in the activity bar, with the Check Providers list open: claude, codex, gemini, copilot, ollama and openrouter are ready](https://raw.githubusercontent.com/Subhajeet55/legion-of-agents/main/docs/tutorial/step2-check-providers.png)
 
 ### Step 3: Write the team's rules
 
@@ -144,7 +143,7 @@ A graph is a drawing of the team: who gets the goal, and where each result goes.
 
 The graph editor opens with this team:
 
-![The lead-and-team graph: You, then lead, with arrows to builder, tester and output](docs/tutorial/step4-graph.png)
+![The lead-and-team graph: You, then lead, with arrows to builder, tester and output](https://raw.githubusercontent.com/Subhajeet55/legion-of-agents/main/docs/tutorial/step4-graph.png)
 
 - **lead** shows **picks 1 of 3**: each time a result comes back, it decides who works next.
 - **builder** and **tester** show **reports back**: they have no arrow out, so their result goes back to lead.
@@ -161,7 +160,7 @@ Click **lead**. In the panel on the right:
 - **Can use**: everything the agent's own app has (the default), or basic: files and a few commands. See [What each agent may use and do](#what-each-agent-may-use-and-do).
 - **Task** says what this agent does. The template's tasks already fit this tutorial, so read them but leave them as they are.
 
-![The lead's panel: Model provider claude (ready), Model left empty for claude's default, Signs in with your subscription, and its task](docs/tutorial/step5-lead-panel.png)
+![The lead's panel: Model provider claude (ready), Model left empty for claude's default, Signs in with your subscription, and its task](https://raw.githubusercontent.com/Subhajeet55/legion-of-agents/main/docs/tutorial/step5-lead-panel.png)
 
 Do the same for **builder** and **tester**. The template starts with claude for lead, gemini for builder and codex for tester. If only one provider is ready, choose it for all three: one model in three roles still works, because each agent gets its own task.
 
@@ -175,7 +174,7 @@ The tester has to run the tests. Claude, Codex, Gemini and Copilot run programs 
 
 Every agent now gets these rules in its prompt on every turn.
 
-![The Knowledge node below the lead, with RULES.md in its Files list and a rule written in its panel; the toolbar says Ready to run](docs/tutorial/step6-knowledge.png)
+![The Knowledge node below the lead, with RULES.md in its Files list and a rule written in its panel; the toolbar says Ready to run](https://raw.githubusercontent.com/Subhajeet55/legion-of-agents/main/docs/tutorial/step6-knowledge.png)
 
 Now look at the toolbar. It should say **Ready to run**. If it says there are problems to fix, the list at the bottom of the panel says what they are, for example a provider that is not installed.
 
@@ -199,7 +198,7 @@ A chat panel opens, and the run's log opens in a terminal at the bottom.
 - The badge at the top says what is happening, for example *tester is working*. A turn usually takes from 20 seconds to a minute or two.
 - **Show log** opens the terminal with every step. **Stop** stops the run. **Resume** continues a stopped run.
 
-![The chat panel while the tester works: the team and its colors at the top, the lead's task for the tester, and the log below](docs/tutorial/step8-working.png)
+![The chat panel while the tester works: the team and its colors at the top, the lead's task for the tester, and the log below](https://raw.githubusercontent.com/Subhajeet55/legion-of-agents/main/docs/tutorial/step8-working.png)
 
 Each agent turn uses one request of that provider's plan. This graph pauses after 30 turns, and a message from you lets it go on. To change the limit, click an empty spot of the canvas and edit **Turn limit**.
 
@@ -212,7 +211,7 @@ Each agent turn uses one request of that provider's plan. This graph pauses afte
 
 When lead sends the work to output, the badge says *finished*, and the last message is the lead's summary of what was built and how it was checked.
 
-![The finished run: the lead's summary of todo.py and test_todo.py, and how they were checked](docs/tutorial/step8-finished.png)
+![The finished run: the lead's summary of todo.py and test_todo.py, and how they were checked](https://raw.githubusercontent.com/Subhajeet55/legion-of-agents/main/docs/tutorial/step8-finished.png)
 
 Open a terminal in the folder (**Terminal > New Terminal**) and try the app:
 
@@ -226,7 +225,7 @@ python -m unittest -q
 
 You should see something like this. The exact words are up to the team:
 
-![todo.py open in the editor, and the terminal: two tasks added, task 1 marked done, the list, and 10 tests passing](docs/tutorial/step10-try-it.png)
+![todo.py open in the editor, and the terminal: two tasks added, task 1 marked done, the list, and 10 tests passing](https://raw.githubusercontent.com/Subhajeet55/legion-of-agents/main/docs/tutorial/step10-try-it.png)
 
 The **Source Control** view shows every file the agents made or changed. To ask for more, type it in the chat box and send it; this reopens the run. For example: `Add a "clear" command that removes the tasks that are done.`
 
@@ -334,7 +333,7 @@ In VS Code, **New Graph** asks for the team and then the models, and the graph's
 - **They are ordinary graphs.** Change any task, model, tool or arrow. Switching the level changes only the models.
 - **A team costs more than one agent.** For a small task, use one agent or the `review-loop` graph.
 
-**[docs/teams.md](docs/teams.md)** has the model for every job and why, the research behind the team sizes, and every tool with its link.
+**[docs/teams.md](https://github.com/Subhajeet55/legion-of-agents/blob/main/docs/teams.md)** has the model for every job and why, the research behind the team sizes, and every tool with its link.
 
 ### Knowledge base
 
@@ -686,9 +685,10 @@ The CI workflow (`.github/workflows/ci.yml`) runs all three on Linux and Windows
 
 ## Status
 
-Tested on Windows 11 with Python 3.10. macOS and Linux should work (the code handles both), but have not been tried yet.
+This is an early version. The automated tests run on Windows, macOS and Linux with Python 3.10 to 3.14, against stand-ins for the models' apps. Runs with the real apps have only been done on Windows 11 so far.
 
 - Live runs, all with the check passing: two Codex seats; Claude building and Codex reviewing (Codex found real Unicode bugs twice, Claude fixed them); Gemini planning, Claude building and Codex reviewing; and the run above, a team made with `legion setup` with a chosen model in every seat (the logs confirm each CLI ran the model it was given).
+- The lower-cost `software-team`, on a small tip calculator: two builders in parallel, their work combined, tested and reviewed in about six minutes. The other ready-made teams have not had a live run yet.
 - The VS Code extension, tested inside VS Code 1.149: setting up a team, a run in the open folder through to a passing check, reopening it with a message, and stopping a watcher in the middle of a model call.
 - OpenRouter: a live run with Claude building and an OpenRouter model reviewing. Ollama seats are tested against fake servers only so far.
 
