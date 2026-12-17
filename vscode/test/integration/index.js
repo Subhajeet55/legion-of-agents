@@ -236,6 +236,29 @@ exports.run = async function run() {
       assert.ok(!JSON.parse(await api.cli(['auth', 'keys', '--json'])).keys.find((k) => k.name === 'openrouter').stored);
     }],
 
+    ['service keys are saved for agents, offered in the graph editor, and never written to the graph', async () => {
+      const file = path.join(project, 'cloud.legion.json');
+      fs.writeFileSync(file, JSON.stringify({ name: 'Cloud', nodes: [{ id: 'human', type: 'human' },
+        { id: 'trainer', type: 'agent', provider: 'claude', task: 'Trainer: train it.', service_keys: ['modal'] }, { id: 'end', type: 'output' }],
+      edges: [{ from: 'human', to: 'trainer' }, { from: 'trainer', to: 'end' }] }));
+      await vscode.commands.executeCommand('vscode.openWith', vscode.Uri.file(file), 'legion.graphEditor');
+      const entry = await waitFor(() => [...api.graphEditors.values()].find((e) => e.document.uri.fsPath.toLowerCase() === file.toLowerCase()),
+        10000, 'the graph editor');
+      await waitFor(() => entry.problems && (entry.problems.warnings || []).some((w) => /legion auth set modal/.test(w)), 30000,
+        'a warning that the key is not saved');
+      const own = await vscode.commands.executeCommand('legion.saveKey', { name: 'acme', vars: ['ACME_TOKEN'], values: ['acme-integration'] });
+      assert.ok(own && own.saved, 'the service key was not saved (see the error message)');
+      const known = await vscode.commands.executeCommand('legion.saveKey', { name: 'modal', values: ['ak-integration', 'as-integration'] });
+      assert.deepStrictEqual(known && known.vars, ['MODAL_TOKEN_ID', 'MODAL_TOKEN_SECRET']);
+      const offered = entry.services.filter((s) => s.set).map((s) => s.name).sort();
+      assert.ok(offered.includes('acme') && offered.includes('modal'), `offered: ${offered}`);
+      assert.doesNotMatch(JSON.stringify(entry.services) + fs.readFileSync(file, 'utf8'), /-integration/);
+      for (const name of ['acme', 'modal']) {
+        assert.strictEqual(await vscode.commands.executeCommand('legion.removeKey', { name, yes: true }), true);
+      }
+      assert.ok(!entry.services.some((s) => s.stored));
+    }],
+
     ['a graph is shared as a gist, listed, and opened again without settings that could leak a key', async () => {
       api.setGitHubSession(async () => ({ token: 'tok-gist', account: 'tester' }));
       const file = path.join(project, 'shareme.legion.json');

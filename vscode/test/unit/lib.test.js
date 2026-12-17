@@ -155,6 +155,12 @@ test('a graph run reads its state: who is working, and what waits for you', () =
   assert.strictEqual(lib.runState(Object.assign({}, run, { running: [] }), false).key, 'paused');
 });
 
+test('variable names for a service key', () => {
+  assert.deepStrictEqual(lib.varNames('LAMBDA_API_KEY'), ['LAMBDA_API_KEY']);
+  assert.deepStrictEqual(lib.varNames(' ACME_ID, ACME_SECRET '), ['ACME_ID', 'ACME_SECRET']);
+  for (const bad of ['', '  ', 'two words!', '1ABC', 'A-B', 'OK_NAME bad-name']) assert.strictEqual(lib.varNames(bad), null, bad);
+});
+
 test('key names and gist links, as the CLI accepts them', () => {
   for (const ok of ['openrouter', 'my-groq', 'a_1']) assert.ok(lib.isKeyName(ok), ok);
   for (const bad of ['Bad', '', '-x', 'x y', 'x'.repeat(33), '../x']) assert.ok(!lib.isKeyName(bad), bad);

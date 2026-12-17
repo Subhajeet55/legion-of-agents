@@ -108,7 +108,7 @@ aside {
 .field { display: flex; flex-direction: column; gap: 3px; }
 .field .label { font-weight: 600; font-size: 0.9em; }
 .help { font-size: 0.85em; color: var(--vscode-descriptionForeground); line-height: 1.4; margin: 0; }
-.help.error { color: var(--vscode-errorForeground); }
+.help.error, .check .error { color: var(--vscode-errorForeground); }
 .check { font-size: 0.9em; display: flex; gap: 6px; align-items: flex-start; }
 input, select, textarea {
   font-family: inherit; font-size: inherit; box-sizing: border-box; width: 100%;

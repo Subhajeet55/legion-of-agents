@@ -58,7 +58,7 @@ const env = Object.assign({}, process.env, {
 delete env.ELECTRON_RUN_AS_NODE;
 delete env.LEGION_CONFIG;
 for (const k of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CODEX_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY',
-  'GOOGLE_API_KEY', 'OPENROUTER_API_KEY', 'LEGION_GITHUB_TOKEN']) delete env[k];
+  'GOOGLE_API_KEY', 'OPENROUTER_API_KEY', 'LEGION_GITHUB_TOKEN', 'MODAL_TOKEN_ID', 'MODAL_TOKEN_SECRET']) delete env[k];
 
 const args = [project, `--extensionDevelopmentPath=${extDir}`,
   `--extensionTestsPath=${path.join(extDir, 'test', 'integration', 'index.js')}`,

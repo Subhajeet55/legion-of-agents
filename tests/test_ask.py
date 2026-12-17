@@ -56,10 +56,11 @@ class AskedCommands(TempHome):
         self.assertEqual(bad, ["pytest && rm -rf x", "a | b", "a > out", "echo $(whoami)", "c"])
         self.assertEqual(core.asked_commands({"status": "continue"}), ([], []))
         # Who may ask: agents that cannot run every command themselves.
-        self.assertTrue(core.can_ask(providers.resolve({"provider": "gemini"})))
-        self.assertTrue(core.can_ask(providers.resolve({"provider": "claude"})))
+        self.assertTrue(core.can_ask(providers.resolve({"provider": "gemini", "access": "basic"})))
+        self.assertTrue(core.can_ask(providers.resolve({"provider": "claude", "access": "basic"})))
         self.assertTrue(core.can_ask(providers.resolve({"provider": "openrouter", "model": "m"})))
-        self.assertFalse(core.can_ask(providers.resolve({"provider": "codex"})))
+        self.assertFalse(core.can_ask(providers.resolve({"provider": "codex", "access": "basic"})))
+        self.assertTrue(core.can_ask(providers.resolve({"provider": "codex"})))  # its own review may refuse a command
         self.assertIn('"ask_to_run"', providers.limits_note(providers.resolve({"provider": "gemini"})))
 
     def test_run_asked_runs_in_the_folder_without_a_shell(self):

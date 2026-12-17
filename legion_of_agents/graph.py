@@ -180,7 +180,7 @@ def problems(graph, base=None):
     found = keystore.scan(graph)
     if found:
         errors.append(providers.secret_text(found))
-    ids = {}
+    ids, missing = {}, []
     for n in nodes:
         nid = n.get("id") if isinstance(n, dict) else None
         ntype = n.get("type") if isinstance(n, dict) else None
@@ -217,6 +217,8 @@ def problems(graph, base=None):
                 auth = None  # an unknown provider is reported above
             if auth:
                 errors.append(f"node {nid!r}: {auth}")
+            else:
+                missing += [(nid, s) for s in providers.missing_services(n)]
         if ntype == "check" and not str(n.get("command") or "").strip():
             errors.append(f"node {nid!r}: a check node needs a command")
     kinds = [n.get("type") for n in ids.values()]
@@ -258,6 +260,7 @@ def problems(graph, base=None):
         more, notes = knowledge_problems(graph, base)
         errors.extend(more)
         warnings.extend(notes)
+    warnings += [f"{nid} uses the {s} key, which is not saved on this computer: run  legion auth set {s}" for nid, s in missing]
     if errors:
         return errors, warnings
 
@@ -831,7 +834,7 @@ class GraphRun:
             if act.get("run"):  # commands the human allowed, run before the agent's next turn
                 say_line(f"running for {act['node']}: {'; '.join(act['run'])}")
                 futures[pool.submit(core.run_all_asked, act["run"], self.workspace(act["path"]),
-                                    self.settings["check_timeout_seconds"])] = act
+                                    self.settings["check_timeout_seconds"], node)] = act
             elif node["type"] == "agent":
                 if self.state["budget"] is None:
                     self.state["budget"] = self.settings["max_turns"]
@@ -858,7 +861,7 @@ class GraphRun:
     def run_agent(self, act):
         """In a worker thread: one model call (and one retry if the reply is malformed)."""
         node = self.nodes[act["node"]]
-        seat = providers.resolve({k: v for k, v in node.items() if k not in NODE_ONLY_KEYS})
+        seat = providers.ready({k: v for k, v in node.items() if k not in NODE_ONLY_KEYS})
         kind = seat["kind"]
         workspace = self.workspace(act["path"])
         route_text, labels = routes(self.graph, act["node"], act.get("sender"))
@@ -901,7 +904,7 @@ class GraphRun:
         if kind in providers.NO_TOOL_KINDS:
             prompt += core.NO_TOOLS.format(write_rule=core.WRITE_RULE if writes else core.READ_ONLY_RULE,
                                            snapshot=core.snapshot(workspace, seat.get("snapshot_chars", 60000)))
-            prompt += providers.ASK_NOTE
+            prompt += providers.ASK_NOTE + providers.service_note(seat)
         else:
             prompt += providers.limits_note(seat)
         turn_dir = self.run_dir / "turns"

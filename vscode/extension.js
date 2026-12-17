@@ -808,6 +808,7 @@ class GraphEditor {
           const defaults = lib.knownDefaults(); // the model each provider uses when a node sets none
           entry.defaults = Object.fromEntries(Object.entries(defaults).map(([p, id]) => [p, { id: String(id), label: lib.modelLabel(id) }]));
           post({ type: 'defaults', defaults: entry.defaults });
+          sendServices(entry);
           const status = providerCache ? providerCache.data : await cliQuiet(['providers', '--json'], { json: true, timeout: 60000 });
           if (status && !status.error) {
             if (!providerCache) providerCache = { time: Date.now(), data: status };
@@ -844,7 +845,7 @@ class GraphEditor {
         } else if (m.type === 'share') {
           await vscode.commands.executeCommand('legion.shareGraph', document.uri);
         } else if (m.type === 'saveKey') {
-          await vscode.commands.executeCommand('legion.saveKey', m.name ? { name: String(m.name) } : undefined);
+          await vscode.commands.executeCommand('legion.saveKey', m.name || m.service ? { name: m.name ? String(m.name) : undefined, service: !!m.service } : undefined);
         } else if (m.type === 'run') {
           if (document.isDirty) await document.save();
           await vscode.commands.executeCommand('legion.start', { graph: document.uri.fsPath });
@@ -868,11 +869,68 @@ const KEY_CHOICES = [
   { label: '$(add) Another key…', description: 'for an OpenAI-compatible server (Groq, Together, …)', other: true },
 ];
 
+/** The services whose keys agents can be given: names, variables and whether a key is saved. Never a value. */
+async function listServices() {
+  const r = await cliQuiet(['auth', 'keys', '--json'], { json: true, timeout: 30000 });
+  return r && Array.isArray(r.services) ? r.services : [];
+}
+
+async function sendServices(entry) {
+  entry.services = await listServices();
+  entry.panel.webview.postMessage({ type: 'services', services: entry.services });
+}
+
+/** Save the key of a service agents use. Some have two parts; a service Legion does not know needs its variable's name. */
+async function saveServiceKey(arg, services) {
+  let service = arg.name && services.find((s) => s.name === arg.name);
+  let name = arg.name;
+  let vars = arg.vars || (service && service.vars);
+  if (!vars) {
+    if (!name) {
+      name = await vscode.window.showInputBox({ title: 'Legion: a name for the service', ignoreFocusOut: true, placeHolder: 'lambda-cloud',
+        prompt: 'You tick this name on the agents that may use it.',
+        validateInput: (v) => (lib.isKeyName(v.trim()) ? null : 'Use up to 32 lowercase letters, digits, - and _') });
+      if (!name) throw new Cancelled();
+      name = name.trim();
+    }
+    const typed = await vscode.window.showInputBox({ title: `Legion: the variable ${name} reads its key from`, ignoreFocusOut: true,
+      placeHolder: 'LAMBDA_API_KEY', prompt: 'The environment variable named in the service\'s own docs. Separate two with a space.',
+      validateInput: (v) => (lib.varNames(v) ? null : 'Use names such as LAMBDA_API_KEY') });
+    if (!typed) throw new Cancelled();
+    vars = lib.varNames(typed);
+  }
+  if (!lib.isKeyName(name)) throw new Error(`${name} is not a key name`);
+  let values = arg.values; // only the tests pass them
+  if (!values) {
+    values = [];
+    for (const [i, v] of vars.entries()) {
+      const value = await vscode.window.showInputBox({ password: true, ignoreFocusOut: true,
+        title: `Legion: ${service ? service.label : name}: ${v}${vars.length > 1 ? ` (${i + 1} of ${vars.length})` : ''}`,
+        prompt: `Paste it. It is kept in your system's password store, never in a file you share.${service && service.url ? ` Create one at ${service.url}` : ''}`,
+        validateInput: (x) => (!x.trim() ? 'Paste the key' : /\s/.test(x.trim()) ? 'A key has no spaces' : null) });
+      if (!value) throw new Cancelled();
+      values.push(value.trim());
+    }
+  }
+  const r = await cli(['auth', 'set', name, '--stdin', '--json', ...(service ? [] : ['--env', ...vars])], { json: true, input: values.join('\n') });
+  await Promise.all([...graphEditors.values()].map(sendServices));
+  vscode.window.showInformationMessage(`Legion: saved the ${name} key in ${r.where}. Tick it under Service keys on the agents that may use it.${r.warning ? ` ${r.warning}` : ''}`);
+  return r;
+}
+
 /** Save an API key: typed into a hidden box, sent to the CLI on stdin, kept in the system's password store. */
 async function saveKeyCommand(arg) {
   let name = arg && arg.name;
+  const services = name && KEY_CHOICES.some((k) => k.label === name) ? [] : await listServices();
+  if (name && (arg.vars || arg.service || services.some((s) => s.name === name))) return saveServiceKey(arg, services);
   if (!name) {
-    const choice = await pick(KEY_CHOICES, { title: 'Legion: save which API key?' });
+    const items = services.map((s) => ({ label: s.name, description: `${s.label}${s.stored ? ' (saved)' : ''}`, detail: s.vars.join(', '), service: true }));
+    const choice = await pick([
+      ...(arg && arg.service ? [] : [{ label: 'Keys that pay for models', kind: vscode.QuickPickItemKind.Separator }, ...KEY_CHOICES]),
+      { label: 'Services agents can use', kind: vscode.QuickPickItemKind.Separator }, ...items,
+      { label: '$(add) Another service…', description: 'any service whose tools read a key from an environment variable', service: true, own: true },
+    ], { title: 'Legion: save which key?' });
+    if (choice.service) return saveServiceKey(choice.own ? {} : { name: choice.label }, services);
     name = choice.other ? await vscode.window.showInputBox({ title: 'Legion: a name for the key', ignoreFocusOut: true,
       prompt: 'Agents use it by this name ("key": "groq"); the key itself never goes in a file.', placeHolder: 'groq',
       validateInput: (v) => (lib.isKeyName(v.trim()) ? null : 'Use up to 32 lowercase letters, digits, - and _') }) : choice.label;
@@ -897,8 +955,8 @@ async function saveKeyCommand(arg) {
 async function removeKeyCommand(arg) {
   let name = arg && arg.name;
   if (!name) {
-    const { keys } = await cli(['auth', 'keys', '--json'], { json: true });
-    const saved = keys.filter((k) => k.stored);
+    const { keys, services } = await cli(['auth', 'keys', '--json'], { json: true });
+    const saved = keys.concat(services || []).filter((k) => k.stored);
     if (!saved.length) {
       vscode.window.showInformationMessage('Legion: no API key is saved.');
       return false;
@@ -912,6 +970,7 @@ async function removeKeyCommand(arg) {
   }
   const r = await cli(['auth', 'remove', name, '--yes', '--json'], { json: true });
   providerCache = null;
+  await Promise.all([...graphEditors.values()].map(sendServices));
   vscode.window.showInformationMessage(r.removed ? `Legion: removed the ${name} key.` : `Legion: no ${name} key was saved.`);
   return r.removed;
 }
@@ -978,6 +1037,7 @@ async function openSharedGraphCommand(arg) {
   }
   await vscode.commands.executeCommand('vscode.openWith', vscode.Uri.file(info.path), 'legion.graphEditor');
   const notes = [];
+  notes.push('Its agents have basic access: files and a few commands, and none of your connectors or service keys.');
   if (info.removed.length) notes.push(`Removed settings that could run other programs or send your keys elsewhere: ${info.removed.map((r) => `${r.node} ${r.setting}`).join(', ')}.`);
   if (info.commands.length) notes.push(`It runs: ${info.commands.map((c) => c.command).join('; ')}.`);
   if (info.tools.length) notes.push(`Its agents download ${info.tools.length} tool${info.tools.length > 1 ? 's' : ''} from GitHub.`);

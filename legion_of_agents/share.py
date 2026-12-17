@@ -15,7 +15,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from . import graph, keystore
+from . import graph, keystore, providers
 from .util import home, read_json, write_atomic
 
 SUFFIX = ".legion.json"
@@ -27,9 +27,11 @@ GIST_RE = re.compile(r"^(?:https?://)?(?:gist\.github\.com|gist\.githubuserconte
                      r"^(?P<bare>[0-9a-f]{20,40})$")
 TOKEN_PAGE = keystore.KNOWN["github"]["url"]
 # Seat settings that change which program runs, what it may do, or where requests and keys are sent. A graph
-# opened from someone else loses them unless the user asks to keep them (after seeing them).
-RISKY_KEYS = ("exe", "extra_args", "permission_mode", "allowed_tools", "disallowed_tools", "lean", "builtin_tools",
-              "sandbox", "mode", "settings", "host", "base_url", "headers", "api_key_env", "key", "extra_body")
+# opened from someone else loses them unless the user asks to keep them (after seeing them). Its agents get basic
+# access either way, unless a kept setting says otherwise: full access would hand the author's instructions your MCP
+# servers, connectors and web access.
+RISKY_KEYS = ("exe", "extra_args", "access", "service_keys", *providers.LIMIT_KEYS, "host", "base_url", "headers",
+              "api_key_env", "key", "extra_body")
 
 
 OUTSIDE_RE = re.compile(r"^(?:[A-Za-z]:|[\\/]|~)|(?:^|[\\/])\.\.(?:[\\/]|$)")
@@ -273,6 +275,18 @@ def strip_risky(g):
     return removed
 
 
+def limit_access(g):
+    """Basic access for every agent of a graph from someone else that does not say how much it may use."""
+    for n in g.get("nodes") or []:
+        if isinstance(n, dict) and n.get("type") == "agent" and "access" not in n:
+            try:
+                if providers.PROVIDERS[providers.canonical(n.get("provider"))]["kind"] in providers.NO_TOOL_KINDS:
+                    continue
+            except ValueError:
+                pass  # an unknown provider: reported when the graph is checked
+            n["access"] = "basic"
+
+
 def review(g):
     """What a graph from someone else would do on this computer, for the user to read before running it."""
     out = {"commands": [], "tools": [], "api_key": [], "risky": [], "knowledge": []}
@@ -287,13 +301,15 @@ def review(g):
             out["tools"] += [{"node": n.get("id"), "link": t} for t in n.get("tools") or []]
             if n.get("auth") == "api-key" or n.get("provider") in ("openrouter", "openai-compatible"):
                 out["api_key"].append(n.get("id"))
-            out["risky"] += [{"node": n.get("id"), "setting": k, "value": n[k]} for k in RISKY_KEYS if k in n]
+            out["risky"] += [{"node": n.get("id"), "setting": k, "value": n[k]} for k in RISKY_KEYS
+                             if k in n and (k, n[k]) != ("access", "basic")]
     return out
 
 
 def open_shared(link, output=None, keep_settings=False, force=False, folder=None):
     g, info = fetch(link)
     removed = [] if keep_settings else strip_risky(g)
+    limit_access(g)
     out = Path(output) if output else Path(folder or Path.cwd()) / (slug(g.get("name") or info["id"]) + SUFFIX)
     if out.exists() and not force:
         raise ShareError(f"{out} already exists; choose another file with -o, or add --force to replace it")

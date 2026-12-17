@@ -9,6 +9,9 @@ A key is looked up in this order:
 
 Key values are never printed or logged. They reach only the one process that needs them, through its
 environment, never its command line.
+
+Two kinds of key are kept: the keys models are called with (KNOWN, and names of your own), and service keys, for the
+cloud and web services agents use (SERVICES, and any other service, with the variables its tools read).
 """
 import json
 import os
@@ -30,6 +33,31 @@ KNOWN = {
     "github": {"env": ["LEGION_GITHUB_TOKEN"], "label": "GitHub sign-in, for sharing graphs",
                "url": "https://github.com/settings/tokens/new?scopes=gist&description=legion", "prefix": None},
 }
+# Services agents may use, with the environment variables their own command-line tools and libraries read. Any other
+# service works too: it is saved with a name and its variables (see save_service).
+SERVICES = {
+    "runpod": {"env": ["RUNPOD_API_KEY"], "label": "Runpod", "url": "https://console.runpod.io/user/settings"},
+    "modal": {"env": ["MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET"], "label": "Modal", "url": "https://modal.com/settings/tokens"},
+    "vultr": {"env": ["VULTR_API_KEY"], "label": "Vultr", "url": "https://my.vultr.com/settings/#settingsapi"},
+    "aws": {"env": ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"], "label": "Amazon Web Services", "url": None},
+    "digitalocean": {"env": ["DIGITALOCEAN_ACCESS_TOKEN"], "label": "DigitalOcean",
+                     "url": "https://cloud.digitalocean.com/account/api/tokens"},
+    "hetzner": {"env": ["HCLOUD_TOKEN"], "label": "Hetzner Cloud", "url": None},
+    "cloudflare": {"env": ["CLOUDFLARE_API_TOKEN"], "label": "Cloudflare",
+                   "url": "https://dash.cloudflare.com/profile/api-tokens"},
+    "fly": {"env": ["FLY_API_TOKEN"], "label": "Fly.io", "url": None},
+    "netlify": {"env": ["NETLIFY_AUTH_TOKEN"], "label": "Netlify", "url": None},
+    "huggingface": {"env": ["HF_TOKEN"], "label": "Hugging Face", "url": "https://huggingface.co/settings/tokens"},
+    "replicate": {"env": ["REPLICATE_API_TOKEN"], "label": "Replicate", "url": "https://replicate.com/account/api-tokens"},
+    "wandb": {"env": ["WANDB_API_KEY"], "label": "Weights & Biases", "url": "https://wandb.ai/authorize"},
+    "kaggle": {"env": ["KAGGLE_USERNAME", "KAGGLE_KEY"], "label": "Kaggle", "url": "https://www.kaggle.com/settings"},
+}
+VAR_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{1,63}$")
+# Variables that change how programs start or where they connect, not keys: a service may not set them.
+NOT_KEY_VARS = {"PATH", "PATHEXT", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "TMPDIR", "SYSTEMROOT",
+                "COMSPEC", "SHELL", "PYTHONPATH", "PYTHONSTARTUP", "PYTHONHOME", "NODE_OPTIONS", "LD_PRELOAD",
+                "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "BASH_ENV",
+                "ENV", "GIT_SSH_COMMAND", "EDITOR"}
 # Strings that look like a key or token, so they are refused in graph and config files.
 SECRET_RE = re.compile(r"\b(sk-ant-[\w-]{10,}|sk-or-[\w-]{10,}|sk-proj-[\w-]{10,}|sk-[A-Za-z0-9]{20,}|AIza[\w-]{30,}|"
                        r"gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|xai-[A-Za-z0-9]{20,}|gsk_[A-Za-z0-9]{20,})")
@@ -185,7 +213,7 @@ def saved_names():
     names = [n for n in names if isinstance(n, str)] if isinstance(names, list) else []
     if backend() == "file":
         names += list(_file_read())
-    return sorted(set(names))
+    return sorted({n for n in names if not n.startswith("env:")})  # env:... holds a service key (see service_values)
 
 
 def _target(name):
@@ -221,11 +249,19 @@ def save(name, value):
     err = name_error(name)
     if err:
         raise KeyStoreError(err)
+    return _store(name, _checked(value))
+
+
+def _checked(value):
     value = (value or "").strip()
     if not value:
         raise KeyStoreError("the key is empty")
     if any(c.isspace() for c in value):
         raise KeyStoreError("a key has no spaces or line breaks; paste only the key")
+    return value
+
+
+def _store(name, value):
     kind = backend()
     if kind == "windows":
         win_set(_target(name), name, value)
@@ -271,6 +307,101 @@ def status():
         out.append({"name": name, "label": info.get("label", "your own key"), "set": bool(value), "where": where,
                     "url": info.get("url"), "env": (info.get("env") or [None])[0]})
     return out
+
+
+# ---------------------------------------------------------------- service keys
+
+def _services_path():
+    return home() / "services.json"
+
+
+def _own_services():
+    """Services the user added: {name: [variables]}. Only names; the values are in the store."""
+    try:
+        data = json.loads(_services_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {n: vs for n, vs in data.items() if NAME_RE.match(n) and isinstance(vs, list) and not vars_error(vs)}
+
+
+def _write_own_services(own):
+    _services_path().parent.mkdir(parents=True, exist_ok=True)
+    write_atomic(_services_path(), json.dumps(own, indent=2, sort_keys=True))
+
+
+def services():
+    """{name: [the variables its key is passed in]}, for the services Legion knows and the user's own."""
+    return {**_own_services(), **{n: list(s["env"]) for n, s in SERVICES.items()}}
+
+
+def service_vars():
+    """The variables (in capitals) that hold any service's key."""
+    return {v.upper() for names in services().values() for v in names}
+
+
+def vars_error(names):
+    for v in names:
+        if not isinstance(v, str) or not VAR_RE.match(v) or v.upper() in NOT_KEY_VARS:
+            return f"{v!r} cannot hold a service key: use the variable name the service's tools read, such as VULTR_API_KEY"
+        if v.upper() in {e for k in KNOWN.values() for e in k["env"]}:
+            return f"{v} holds a model provider's key, which agents never get"
+    return None if names else "a service needs at least one variable name, such as --env VULTR_API_KEY"
+
+
+def service_values(name):
+    """({variable: value}, [variables with no value], where the first value came from)"""
+    found, missing, where = {}, [], None
+    for var in services().get(name) or []:
+        value, place = env_value(var), f"the environment variable {var}"
+        if not value:
+            value, place = stored(f"env:{var}"), backend_text()
+        if value:
+            found[var] = value
+            where = where or place
+        else:
+            missing.append(var)
+    return found, missing, where
+
+
+def save_service(name, values):
+    """Save a service's key: {variable: value}. A service Legion does not know is remembered with its variables."""
+    err = name_error(name) or vars_error(list(values))
+    if not err and name in KNOWN:
+        err = f"{name} is a model provider's key; choose another name for the service"
+    if not err and name in SERVICES and list(values) != SERVICES[name]["env"]:
+        err = f"{name} uses {' and '.join(SERVICES[name]['env'])}"
+    if err:
+        raise KeyStoreError(err)
+    checked = {var: _checked(value) for var, value in values.items()}  # all of them, before any is saved
+    where = [_store(f"env:{var}", value) for var, value in checked.items()][0]
+    if name not in SERVICES:
+        _write_own_services({**_own_services(), name: list(checked)})
+    return where
+
+
+def remove_service(name):
+    """Delete a service's saved key. A variable another service also uses keeps its value."""
+    others = {v for n, vs in services().items() if n != name for v in vs}
+    removed = [remove(f"env:{var}") for var in services().get(name) or [] if var not in others]
+    own = _own_services()
+    if own.pop(name, None) is not None:
+        _write_own_services(own)
+        return True
+    return any(removed)
+
+
+def service_status():
+    """Every service, without the values; the ones with a key first."""
+    out = []
+    for name, names in services().items():
+        _, missing, where = service_values(name)
+        info = SERVICES.get(name, {})
+        out.append({"name": name, "label": info.get("label", "your own service"), "service": True, "set": not missing,
+                    "stored": any(stored(f"env:{v}") for v in names), "where": where, "url": info.get("url"),
+                    "env": names[0], "vars": names, "missing": missing})
+    return sorted(out, key=lambda s: (not s["set"], s["name"] in SERVICES, s["name"]))
 
 
 def prefix_warning(name, value):
