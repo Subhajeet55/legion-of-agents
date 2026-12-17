@@ -68,6 +68,7 @@
               "agent",
               "check",
               "choose",
+              "combine",
               "output",
               "knowledge"
             ]
@@ -150,6 +151,32 @@
             "type": "string",
             "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$",
             "description": "The name of a key saved with `legion auth set NAME`. Never the key itself."
+          },
+          "job": {
+            "type": "string",
+            "description": "The agent's job in a ready-made team. \"legion graph level\" picks its model by it."
+          },
+          "variant": {
+            "type": [
+              "integer",
+              "object"
+            ],
+            "description": "Which of that job's models to start from, so that agents with the same job can use different ones."
+          },
+          "access": {
+            "enum": [
+              "full",
+              "basic"
+            ],
+            "description": "full: everything its own app has (the default). basic: files and a few commands."
+          },
+          "effort": {
+            "type": "string",
+            "description": "How long the model thinks before it answers. The levels depend on the provider."
+          },
+          "lean": {
+            "type": "boolean",
+            "description": "Claude only: none of your MCP servers and skills."
           }
         }
       }
@@ -176,6 +203,13 @@
           }
         }
       }
+    },
+    "level": {
+      "enum": [
+        "best",
+        "saver"
+      ],
+      "description": "The models a ready-made team was made with: best results, or lower cost."
     }
   }
 }

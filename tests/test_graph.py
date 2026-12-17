@@ -58,6 +58,11 @@ class Validation(unittest.TestCase):
         for n in names:
             self.assertEqual(graph.problems(graph.load_template(n)), ([], []), n)
 
+    def test_the_editor_knows_every_kind_of_node(self):
+        path = Path(__file__).resolve().parent.parent / "vscode" / "schemas" / "graph.schema.json"
+        node = json.loads(path.read_text(encoding="utf-8"))["properties"]["nodes"]["items"]["properties"]
+        self.assertEqual(tuple(node["type"]["enum"]), graph.NODE_TYPES)
+
     def test_problems_are_explained(self):
         def errs(nodes, edges):
             return " | ".join(graph.problems({"nodes": nodes, "edges": edges})[0])

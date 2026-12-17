@@ -88,7 +88,7 @@ TOOLS = """## The tools
 
 Each tool is a skill: a folder with instructions, and sometimes scripts, that the agent reads before it works. The links name an exact commit, so your agents get the version that was read for this page, not what the repository holds later. To update one, replace the commit in the link.
 
-The agents can also install any other program or library the job needs. See [What each agent may use and do](../README.md#what-each-agent-may-use-and-do).
+The agents can also install any other program or library the job needs. See [What each agent may use and do](access.md).
 
 | Tool | Used by |
 |---|---|
