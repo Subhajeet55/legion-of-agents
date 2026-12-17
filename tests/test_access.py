@@ -55,6 +55,18 @@ class FakeCli(Env):
 
 
 class Access(FakeCli):
+    def test_agents_may_install_what_they_need(self):
+        for provider in AGENTS:
+            note = providers.limits_note(providers.resolve({"provider": provider}))
+            self.assertIn("you may install any program or library your task needs, without asking", note)
+            self.assertIn("MCP servers", note)
+        # A lean Claude seat with full access has the shell and the web, and none of your own setup.
+        cmd = self.turn("claude", access="full", lean=True)["cmd"]
+        self.assertEqual(cmd[cmd.index("--permission-mode") + 1], "auto")
+        self.assertNotIn("MCP servers", providers.limits_note(providers.resolve({"provider": "claude", "access": "full", "lean": True})))
+        self.assertEqual(providers.claude_lean_args(providers.resolve({"provider": "claude", "access": "full", "lean": True}),
+                                                    {"--tools"})[-1], "Read,Edit,Write,Glob,Grep,Bash,WebSearch,WebFetch")
+
     def test_full_access_is_the_default_and_uses_each_clis_own_review(self):
         cmd = self.turn("claude")["cmd"]
         self.assertEqual(cmd[cmd.index("--permission-mode") + 1], "auto")

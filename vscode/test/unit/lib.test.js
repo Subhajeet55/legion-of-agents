@@ -194,3 +194,10 @@ test('a knowledge base names files inside the graph folder relative to it, other
   assert.strictEqual(lib.knowledgePath(dir, outside), outside);
   assert.strictEqual(lib.knowledgePath(dir, path.resolve(os.tmpdir(), 'project-two', 'a.md')), path.resolve(os.tmpdir(), 'project-two', 'a.md'));
 });
+
+test('who uses which model in a ready-made team', () => {
+  const agents = [{ id: 'lead', best: 'Opus', saver: 'gpt-6.2-sol' }, { id: 'backend', best: 'gpt-6.3-astra', saver: 'gpt-6.2-sol' },
+    { id: 'qa', best: 'Opus', saver: 'Sonnet' }];
+  assert.strictEqual(lib.teamModels(agents, 'best'), 'Opus: lead, qa · gpt-6.3-astra: backend');
+  assert.strictEqual(lib.teamModels(agents, 'saver'), 'gpt-6.2-sol: lead, backend · Sonnet: qa');
+});

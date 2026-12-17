@@ -1,0 +1,138 @@
+{
+  "legion_graph": 1,
+  "name": "Security team",
+  "description": "Audits your own code and its dependencies, proves which findings are real, and fixes them.",
+  "settings": {
+    "max_turns": 20,
+    "max_parallel": 3
+  },
+  "nodes": [
+    {
+      "id": "human",
+      "type": "human",
+      "x": 40,
+      "y": 228
+    },
+    {
+      "id": "lead",
+      "type": "agent",
+      "job": "lead",
+      "sends": "all",
+      "task": "Security lead. Map the project: what it protects, who could attack it, where outside input comes in, and which parts matter most. Write a section for code-auditor and one for dependency-auditor, with the files and questions to start from. The work covers only the project in this folder, on this computer: no live systems and nobody else's.",
+      "context": "inputs",
+      "tools": [
+        "https://github.com/openai/skills/tree/49f948faa9258a0c61caceaf225e179651397431/skills/.curated/security-threat-model"
+      ],
+      "x": 230,
+      "y": 200
+    },
+    {
+      "id": "code-auditor",
+      "type": "agent",
+      "job": "security",
+      "task": "Code auditor. Look for flaws in the project's own code, starting where the lead says: injection, broken permissions, unsafe file and network access, weak cryptography, races. Follow the input from where it enters to where it does harm. Start with a scanner, but do not stop there: semgrep scan --config p/default --metrics=off sends nothing about the project. For each finding give the file and line, how it is reached, and what an attacker gains. Change nothing.",
+      "context": "inputs",
+      "tools": [
+        "https://github.com/semgrep/skills/tree/68177b8830f96cd9d10dacbb14dde2566360503d/skills/semgrep",
+        "https://github.com/trailofbits/skills/tree/c8b882174a4a67ef0ff56ea9eb1f02fd62e764e5/plugins/sharp-edges/skills/sharp-edges"
+      ],
+      "x": 500,
+      "y": 70
+    },
+    {
+      "id": "dependency-auditor",
+      "type": "agent",
+      "job": "security",
+      "variant": 2,
+      "task": "Dependency and configuration auditor. Check the project's packages for known flaws, abandoned projects and risky install scripts, and whether the vulnerable part is really used. Look for secrets in the files and the git history, and for unsafe build, container and CI settings. Never print a whole secret: give the file, the line and its first four characters. Change nothing.",
+      "context": "inputs",
+      "tools": [
+        "https://github.com/trailofbits/skills/tree/c8b882174a4a67ef0ff56ea9eb1f02fd62e764e5/plugins/supply-chain-risk-auditor/skills/supply-chain-risk-auditor",
+        "https://github.com/getsentry/skills/tree/c6bfe453920f579a497019f3b03e8adbf182c32d/skills/gha-security-review"
+      ],
+      "x": 500,
+      "y": 330
+    },
+    {
+      "id": "combine",
+      "type": "combine",
+      "x": 760,
+      "y": 226
+    },
+    {
+      "id": "validator",
+      "type": "agent",
+      "job": "security",
+      "variant": 3,
+      "task": "Validator. Decide for each finding whether it is real. Show it with a small test that runs only here, against this project, or explain exactly why it cannot happen. Merge repeats, and rank what is left by how easy it is to reach and what it costs. Send real ones to the fixer, the most serious first. When fixes come back, run the tests again and check that nothing else broke. When nothing is left to fix, send the final report: what was found, what was fixed, what was dismissed and why, and what a person should still decide.",
+      "context": "full",
+      "tools": [
+        "https://github.com/trailofbits/skills/tree/c8b882174a4a67ef0ff56ea9eb1f02fd62e764e5/plugins/fp-check/skills/fp-check"
+      ],
+      "x": 970,
+      "y": 200
+    },
+    {
+      "id": "fixer",
+      "type": "agent",
+      "job": "security",
+      "variant": {
+        "best": 1,
+        "saver": 2
+      },
+      "task": "Security engineer. Fix each confirmed finding at its cause, with the smallest change, and a test that fails without it. Look for the same mistake elsewhere and fix that too. Run the whole test suite. If a secret leaked, say that a person has to replace it.",
+      "context": "inputs",
+      "tools": [
+        "https://github.com/obra/superpowers/tree/522986dabe61efd8bee711a6ffe30df679cf6195/skills/test-driven-development"
+      ],
+      "x": 1310,
+      "y": 60
+    },
+    {
+      "id": "output",
+      "type": "output",
+      "x": 1340,
+      "y": 366
+    }
+  ],
+  "edges": [
+    {
+      "from": "human",
+      "to": "lead"
+    },
+    {
+      "from": "lead",
+      "to": "code-auditor"
+    },
+    {
+      "from": "lead",
+      "to": "dependency-auditor"
+    },
+    {
+      "from": "code-auditor",
+      "to": "combine"
+    },
+    {
+      "from": "dependency-auditor",
+      "to": "combine"
+    },
+    {
+      "from": "combine",
+      "to": "validator"
+    },
+    {
+      "from": "validator",
+      "to": "fixer",
+      "label": "to fix"
+    },
+    {
+      "from": "validator",
+      "to": "output",
+      "label": "nothing left to fix"
+    },
+    {
+      "from": "fixer",
+      "to": "validator"
+    }
+  ]
+}

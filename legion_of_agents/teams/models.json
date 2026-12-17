@@ -1,0 +1,232 @@
+{
+  "as_of": "2026-12-17",
+  "levels": {
+    "best": "Best results",
+    "saver": "Lower cost"
+  },
+  "jobs": {
+    "lead": {
+      "title": "Planning and leading",
+      "best": [
+        {"provider": "claude", "model": "opus", "effort": "high"},
+        {"provider": "codex", "model": "gpt-6.3-astra", "effort": "high"},
+        {"provider": "gemini", "model": "gemini-4-hydrogen-xhigh"},
+        {"provider": "copilot", "model": null}
+      ],
+      "saver": [
+        {"provider": "codex", "model": "gpt-6.2-sol", "effort": "high"},
+        {"provider": "gemini", "model": "gemini-4-hydrogen-high"},
+        {"provider": "claude", "model": "sonnet", "effort": "high", "access": "full", "lean": true},
+        {"provider": "copilot", "model": null}
+      ],
+      "why": {
+        "best": "Claude Opus 5.5 is second on Agent Arena (1,361). Claude Fable 5.2 is first (1,433), but Claude plans can ask for usage credits for it, so choose it yourself if yours includes it.",
+        "saver": "GPT-6.2 Sol scores 55 on the Artificial Analysis index at high effort, against 59 for Claude Opus 5.5 at its highest, for about a tenth of the cost."
+      }
+    },
+    "builder": {
+      "title": "Writing code",
+      "best": [
+        {"provider": "codex", "model": "gpt-6.3-astra", "effort": "high"},
+        {"provider": "claude", "model": "opus", "effort": "high"},
+        {"provider": "gemini", "model": "gemini-4-hydrogen-xhigh"},
+        {"provider": "copilot", "model": null}
+      ],
+      "saver": [
+        {"provider": "codex", "model": "gpt-6.2-sol", "effort": "medium"},
+        {"provider": "gemini", "model": "gemini-4-hydrogen-high"},
+        {"provider": "claude", "model": "sonnet", "effort": "high", "access": "full", "lean": true},
+        {"provider": "copilot", "model": null}
+      ],
+      "why": {
+        "best": "GPT-6.3 Astra is first on Vals AI's Vibe Code Bench (85%) and Terminal-Bench 4.1 (72%), and costs less than half as much per task as Claude Opus 5.5 (78% and 62%).",
+        "saver": "In Vals AI's test of the labs' own apps, GPT-6.2 Sol in Codex did as well as Claude Opus 5.5 in Claude Code (59% each, both at medium effort), for $1.61 a task against $26.29."
+      }
+    },
+    "frontend": {
+      "title": "Building user interfaces",
+      "best": [
+        {"provider": "codex", "model": "gpt-6.3-astra", "effort": "high"},
+        {"provider": "claude", "model": "opus", "effort": "high"},
+        {"provider": "gemini", "model": "gemini-4-hydrogen-xhigh"},
+        {"provider": "copilot", "model": null}
+      ],
+      "saver": [
+        {"provider": "codex", "model": "gpt-6.2-sol", "effort": "medium"},
+        {"provider": "claude", "model": "sonnet", "effort": "high", "access": "full", "lean": true},
+        {"provider": "gemini", "model": "gemini-4-hydrogen-high"},
+        {"provider": "copilot", "model": null}
+      ],
+      "why": {
+        "best": "GPT-6.3 Astra leads the WebDev arena (1,949), 131 points ahead of Claude Opus 5.5.",
+        "saver": "GPT-6.2 Sol builds web apps as well as Claude Opus 5.5 on Vals AI's Vibe Code Bench (79% and 78%), for $3.23 an app against $35.77."
+      }
+    },
+    "tester": {
+      "title": "Testing",
+      "best": [
+        {"provider": "claude", "model": "opus", "effort": "high"},
+        {"provider": "codex", "model": "gpt-6.3-astra", "effort": "high"},
+        {"provider": "gemini", "model": "gemini-4-hydrogen-xhigh"},
+        {"provider": "copilot", "model": null}
+      ],
+      "saver": [
+        {"provider": "gemini", "model": "gemini-4-hydrogen-high"},
+        {"provider": "claude", "model": "sonnet", "effort": "high", "access": "full", "lean": true},
+        {"provider": "codex", "model": "gpt-6.2-sol", "effort": "medium"},
+        {"provider": "copilot", "model": null}
+      ],
+      "why": {
+        "best": "Claude Opus 5.5 is first on Vals AI's CUA-bench Work (44%, the next one 30%), which tests using real programs by screen, mouse and keyboard. It is also not the model that wrote the code.",
+        "saver": "Gemini 4 Hydrogen scores 78% on OSWorld 2.1 (using a computer) and built an app in 14 minutes where GPT-6.2 Sol took 48. It is also not the model that wrote the code."
+      }
+    },
+    "reviewer": {
+      "title": "Finding problems in code",
+      "best": [
+        {"provider": "codex", "model": "gpt-6.3-astra", "effort": "high"},
+        {"provider": "claude", "model": "opus", "effort": "high"},
+        {"provider": "gemini", "model": "gemini-4-hydrogen-xhigh"},
+        {"provider": "copilot", "model": null}
+      ],
+      "saver": [
+        {"provider": "claude", "model": "sonnet", "effort": "high", "access": "full", "lean": true},
+        {"provider": "codex", "model": "gpt-6.1-sol", "effort": "high"},
+        {"provider": "gemini", "model": "gemini-4-hydrogen-high"},
+        {"provider": "copilot", "model": null}
+      ],
+      "why": {
+        "best": "GPT-6.3 Astra found 59% of the bugs in Kodus's review benchmark. Claude Opus 5.5 found 30%.",
+        "saver": "Claude Sonnet 5.5 cost $0.25 for each bug it found there, the least of the models that found a useful share, and 84% of its reports were right. It is also not the model that wrote the code."
+      }
+    },
+    "security": {
+      "title": "Finding and fixing security flaws",
+      "best": [
+        {"provider": "codex", "model": "gpt-6-sol", "effort": "high"},
+        {"provider": "claude", "model": "haiku", "effort": "high", "access": "full", "lean": true},
+        {"provider": "gemini", "model": "gemini-4-hydrogen-xhigh"},
+        {"provider": "copilot", "model": null}
+      ],
+      "saver": [
+        {"provider": "codex", "model": "gpt-6-luna", "effort": "xhigh"},
+        {"provider": "claude", "model": "haiku", "effort": "high", "access": "full", "lean": true},
+        {"provider": "gemini", "model": "gemini-4-hydrogen-high"},
+        {"provider": "copilot", "model": null}
+      ],
+      "why": {
+        "best": "GPT-6 Sol (78%) and Claude Haiku 5.5 (75%) are second and sixth of 50 on Vals AI's CyberBench. Newer, larger models refuse part of this work: Claude Opus 5.5 scores 55% there and GPT-6.1 Sol 39%.",
+        "saver": "GPT-6 Luna scores 76% on CyberBench for $0.13 a task."
+      }
+    },
+    "researcher": {
+      "title": "Researching",
+      "best": [
+        {"provider": "claude", "model": "opus", "effort": "high"},
+        {"provider": "codex", "model": "gpt-6.3-astra", "effort": "high"},
+        {"provider": "gemini", "model": "gemini-4-hydrogen-xhigh"}
+      ],
+      "saver": [
+        {"provider": "codex", "model": "gpt-6.2-sol", "effort": "medium"},
+        {"provider": "gemini", "model": "gemini-4-hydrogen-high"},
+        {"provider": "claude", "model": "haiku", "effort": "high", "access": "full", "lean": true}
+      ],
+      "why": {
+        "best": "Claude Opus 5.5 is first on Vals AI's Web Search Index among models using their own search (54%). The other researchers run on other providers, so each looks with a different search tool.",
+        "saver": "GPT-6.1 Sol, the version before it, scores 43% on the same index for $0.62 a question, against $3.48 for Claude Opus 5.5."
+      }
+    },
+    "writer": {
+      "title": "Writing",
+      "best": [
+        {"provider": "codex", "model": "gpt-6.3-astra", "effort": "high"},
+        {"provider": "claude", "model": "opus", "effort": "high"},
+        {"provider": "gemini", "model": "gemini-4-hydrogen-xhigh"},
+        {"provider": "copilot", "model": null}
+      ],
+      "saver": [
+        {"provider": "gemini", "model": "gemini-4-hydrogen-high"},
+        {"provider": "codex", "model": "gpt-6.2-sol", "effort": "medium"},
+        {"provider": "claude", "model": "sonnet", "effort": "high", "access": "full", "lean": true},
+        {"provider": "copilot", "model": null}
+      ],
+      "why": {
+        "best": "GPT-6.3 Astra leads the Text arena (1,549).",
+        "saver": "Gemini 4 Hydrogen is 15th of 430 in the Text arena (1,495), 9 points behind Claude Opus 5.5, at less than 40% of its price per token."
+      }
+    },
+    "checker": {
+      "title": "Checking facts and results",
+      "best": [
+        {"provider": "claude", "model": "opus", "effort": "high"},
+        {"provider": "codex", "model": "gpt-6.3-astra", "effort": "high"},
+        {"provider": "gemini", "model": "gemini-4-hydrogen-xhigh"},
+        {"provider": "copilot", "model": null}
+      ],
+      "saver": [
+        {"provider": "codex", "model": "gpt-6.2-sol", "effort": "high"},
+        {"provider": "claude", "model": "sonnet", "effort": "high", "access": "full", "lean": true},
+        {"provider": "gemini", "model": "gemini-4-hydrogen-high"},
+        {"provider": "copilot", "model": null}
+      ],
+      "why": {
+        "best": "Claude Opus 5.5 is first on Vals AI's Web Search Index among models using their own search (54%). Where Claude did the work that is checked, GPT-6.3 Astra checks it.",
+        "saver": "GPT-6.2 Sol scores 55 on the Artificial Analysis index at high effort, the best for its price. Where it did the work that is checked, Claude Sonnet 5.5 or Gemini 4 Hydrogen checks it."
+      }
+    },
+    "data": {
+      "title": "Data engineering and analysis",
+      "best": [
+        {"provider": "codex", "model": "gpt-6.3-astra", "effort": "high"},
+        {"provider": "claude", "model": "opus", "effort": "high"},
+        {"provider": "gemini", "model": "gemini-4-hydrogen-xhigh"},
+        {"provider": "copilot", "model": null}
+      ],
+      "saver": [
+        {"provider": "codex", "model": "gpt-6.2-sol", "effort": "medium"},
+        {"provider": "gemini", "model": "gemini-4-hydrogen-high"},
+        {"provider": "claude", "model": "sonnet", "effort": "high", "access": "full", "lean": true},
+        {"provider": "copilot", "model": null}
+      ],
+      "why": {
+        "best": "GPT-6.3 Astra is first on Vals AI's Terminal-Bench-Science (81%), which tests the data work of scientists. Claude Opus 5.5 scores 50%.",
+        "saver": "GPT-6.2 Sol is fifth of 52 there (67%), for $2.53 a task against $15.19 for GPT-6.3 Astra."
+      }
+    },
+    "ml": {
+      "title": "Training models",
+      "best": [
+        {"provider": "claude", "model": "opus", "effort": "high"},
+        {"provider": "codex", "model": "gpt-6.3-astra", "effort": "high"},
+        {"provider": "gemini", "model": "gemini-4-hydrogen-xhigh"},
+        {"provider": "copilot", "model": null}
+      ],
+      "saver": [
+        {"provider": "codex", "model": "gpt-6.2-sol", "effort": "high"},
+        {"provider": "gemini", "model": "gemini-4-hydrogen-high"},
+        {"provider": "claude", "model": "sonnet", "effort": "high", "access": "full", "lean": true},
+        {"provider": "copilot", "model": null}
+      ],
+      "why": {
+        "best": "Claude Opus 5.5 is second on Vals AI's RSI Index (0.37), which tests training language models on one GPU. Claude Fable 5.2 is level (0.38) and GPT-6.2 Astra behind (0.29). GPT-6.3 Astra was not tested.",
+        "saver": "GPT-6.1 Sol, the version before it, scores 0.27 on the same index, close to GPT-6.2 Astra at a quarter of the price per token."
+      }
+    }
+  },
+  "sources": {
+    "Vals AI Vibe Code Bench": "https://www.vals.ai/benchmarks/vibe-code-v1-1-1",
+    "Vals AI Terminal-Bench 4.1": "https://www.vals.ai/benchmarks/terminal-bench-4-1",
+    "Vals AI Harness Benchmark": "https://www.vals.ai/benchmarks/harness-benchmark",
+    "Vals AI CUA-bench Work": "https://www.vals.ai/benchmarks/cua_work",
+    "Vals AI CyberBench": "https://www.vals.ai/benchmarks/cyber",
+    "Vals AI Terminal-Bench-Science": "https://www.vals.ai/benchmarks/terminal-bench-science",
+    "Vals AI RSI Index": "https://www.vals.ai/benchmarks/rsi_index",
+    "Vals AI Web Search Index": "https://www.vals.ai/benchmarks/web_search",
+    "Kodus code review": "https://kodus.io/en/best-llms-for-code-review/",
+    "Agent Arena": "https://arena.ai/leaderboard/agent",
+    "WebDev arena": "https://arena.ai/leaderboard/code/webdev",
+    "Text arena": "https://arena.ai/leaderboard/text",
+    "Artificial Analysis Intelligence Index 5.0.2": "https://artificialanalysis.ai/leaderboards/models",
+    "OSWorld 2.1 (BenchLM)": "https://benchlm.ai/compare/claude-opus-5-5-vs-gemini-4-hydrogen"
+  }
+}

@@ -6,8 +6,8 @@
   const vscode = acquireVsCodeApi();
   const app = document.getElementById('app');
   const SVG = 'http://www.w3.org/2000/svg';
-  const SIZE = { agent: [210, 112], human: [140, 56], check: [190, 66], choose: [160, 60], output: [140, 56], knowledge: [210, 100] };
-  const TYPE_TEXT = { human: 'You', agent: 'Agent', check: 'Check', choose: 'Choose', output: 'Output', knowledge: 'Knowledge' };
+  const SIZE = { agent: [210, 112], human: [140, 56], check: [190, 66], choose: [160, 60], combine: [160, 60], output: [140, 56], knowledge: [210, 100] };
+  const TYPE_TEXT = { human: 'You', agent: 'Agent', check: 'Check', choose: 'Choose', combine: 'Combine', output: 'Output', knowledge: 'Knowledge' };
   const NAME_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
   const RESERVED = ['human', 'system', 'orchestrator'];
   const PROVIDERS = ['claude', 'codex', 'gemini', 'copilot', 'ollama', 'openrouter', 'openai-compatible'];
@@ -21,6 +21,7 @@
     copilot: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
   };
   const EFFORT_DEFAULTS = { codex: 'high' }; // Legion's own default; the others use their CLI's
+  const LEVELS = ['best', 'saver']; // a ready-made team's two sets of models (presets.py)
   // A node that sets any of these has its own limits, so it has basic access unless it says "full" (providers.py).
   const LIMIT_KEYS = ['permission_mode', 'allowed_tools', 'disallowed_tools', 'lean', 'builtin_tools', 'sandbox', 'auto_review',
     'mode', 'settings', 'allow_tools', 'deny_tools', 'builtin_mcps'];
@@ -33,6 +34,7 @@
   let graph = null;        // the graph being edited
   let parseError = null;   // why the document is not a graph
   let lastText = null;     // the text last sent or received, so an echo of our own edit is not re-rendered
+  let switching = false; // a change of the team's models is on its way
   let problems = null;     // { errors, warnings } from `legion graph check`, or { unavailable }
   let providers = null;    // { key: { state, ... } } from `legion providers`
   let services = [];       // the services whose keys agents can be given: [{ name, label, set, vars, ... }], never a value
@@ -108,8 +110,8 @@
     return graph.edges.filter((e) => e.from === id);
   }
 
-  /** Unlabeled arrows that fire together, in parallel: from the human and choose nodes, and from an agent set to
-   *  send to all. An agent otherwise picks one of its arrows each time. */
+  /** Unlabeled arrows that fire together, in parallel: from the human, choose and combine nodes, and from an
+   *  agent set to send to all. An agent otherwise picks one of its arrows each time. */
   function parallelCount(id) {
     const n = node(id);
     if (!n || (n.type === 'agent' && n.sends !== 'all')) return 0;
@@ -221,16 +223,24 @@
 
   /** What an agent CLI's agent may use: everything its own app has, or files and a few commands. */
   function accessField(n) {
-    const now = accessOf(n);
+    const own = n.provider === 'claude' && n.lean === true; // only Claude can leave out what you set up yourself
+    const now = accessOf(n) === 'full' && own ? 'own' : accessOf(n);
     const box = h('select', { id: 'f-access', onchange: (ev) => {
-      if (ev.target.value === accessOf({ ...n, access: undefined })) delete n.access;
-      else n.access = ev.target.value;
+      const v = ev.target.value;
+      if (v === 'own') n.lean = true;
+      else if (own) delete n.lean;
+      const access = v === 'basic' ? 'basic' : 'full';
+      if (access === accessOf({ ...n, access: undefined })) delete n.access;
+      else n.access = access;
       commit();
       renderAll();
     } },
     h('option', { value: 'full', selected: now === 'full', text: 'Everything its own app has' }),
-    h('option', { value: 'basic', selected: now !== 'full', text: 'Basic: files and a few commands' }));
-    return field('Can use', box, now === 'full'
+    n.provider === 'claude' ? h('option', { value: 'own', selected: now === 'own', text: 'Its own tools, without my MCP servers and skills' }) : null,
+    h('option', { value: 'basic', selected: now === 'basic', text: 'Basic: files and a few commands' }));
+    return field('Can use', box, now === 'own'
+      ? 'Its file tools, shell, web search and page fetching, with its automatic review of risky actions. Costs less: your MCP servers and skills are not in its prompt.'
+      : now === 'full'
       ? `All of ${n.provider}'s built-in tools, web access, and the MCP servers, connectors and skills you set up in it. Its own automatic review checks risky actions. It is told to ask you before it spends money or sends anything out, but nothing forces it to.`
       : `Files and a short list of commands; it asks you to run any other.${n.provider === 'claude' ? ' Costs less: the tools it does not get are not in its prompt.' : ''}`);
   }
@@ -349,7 +359,7 @@
   // ---------------------------------------------------------------- changes
 
   function addNode(type) {
-    const base = { agent: 'agent', check: 'tests', choose: 'pick', output: 'output', knowledge: 'knowledge' }[type];
+    const base = { agent: 'agent', check: 'tests', choose: 'pick', combine: 'combine', output: 'output', knowledge: 'knowledge' }[type];
     const n = Object.assign({ id: uniqueId(base), type }, freeSpot(type));
     if (type === 'agent') Object.assign(n, { provider: 'claude', model: null, task: '', context: 'inputs' });
     if (type === 'check') n.command = '';
@@ -552,6 +562,7 @@
     } else if (n.type === 'human') sub = 'The goal starts here';
     else if (n.type === 'check') sub = n.command ? `runs: ${shorten(n.command, 34)}` : 'No command yet';
     else if (n.type === 'choose') sub = 'You keep the best result';
+    else if (n.type === 'combine') sub = 'Puts the parts together';
     else if (n.type === 'output') sub = 'End of the run';
     else if (n.type === 'knowledge') {
       const files = Array.isArray(n.files) ? n.files : [];
@@ -693,6 +704,20 @@
     };
   }
 
+  /** A ready-made team's models: the best for each job, or cheaper ones. Legion picks those this computer can use. */
+  function levelField() {
+    const box = h('select', { id: 'f-level', disabled: switching, onchange: (ev) => {
+      switching = true;
+      say('Choosing the models…');
+      vscode.postMessage({ type: 'level', level: ev.target.value });
+      renderInspector();
+    } },
+    LEVELS.includes(graph.level) ? null : h('option', { value: '', selected: true, text: 'Choose…' }),
+    h('option', { value: 'best', selected: graph.level === 'best', text: 'Best results' }),
+    h('option', { value: 'saver', selected: graph.level === 'saver', text: 'Lower cost' }));
+    return field('Models', box, 'Sets the model of every agent that came with the team. Change a single agent\'s model in its own settings.');
+  }
+
   function graphPanel() {
     graph.settings = graph.settings && typeof graph.settings === 'object' ? graph.settings : {};
     const st = graph.settings;
@@ -704,6 +729,7 @@
     return [
       h('h2', { text: 'Graph' }),
       field('Name', textInput('f-name', graph.name, update((v) => { graph.name = v; }))),
+      graph.nodes.some((n) => n.job) ? levelField() : null,
       field('What it is for', textInput('f-desc', graph.description, update((v) => { graph.description = v; }), { area: true, attrs: { rows: '3' } })),
       field('Turn limit', textInput('f-turns', st.max_turns, update((v) => num('max_turns', v)), { attrs: { type: 'number', min: '1' } }),
         'The run pauses after this many agent turns; a message from you continues it.'),
@@ -714,7 +740,7 @@
         h('li', { text: 'Add agents and give each one task. Drag from the dot on a node\'s right edge to another node to connect them.' }),
         h('li', { text: 'An agent with several arrows hands its result to one of them and decides which each time, like a lead handing out tasks. An agent with no arrow out reports back to the agent that gave it the work.' }),
         h('li', { text: 'Labels on arrows name the choices (for example approved or changes needed). That is how review loops work.' }),
-        h('li', { text: 'To run several agents at once instead, set the agent\'s "Hands its result to" to all of them: each works in its own copy of the folder, and a Choose node lets you keep the best result. Two or more arrows from the human node always start in parallel.' }),
+        h('li', { text: 'To run several agents at once instead, set the agent\'s "Hands its result to" to all of them: each works in its own copy of the folder. A Choose node then lets you keep the best result, and a Combine node puts all of them together, for agents that did different parts. Two or more arrows from the human node always start in parallel.' }),
         h('li', { text: 'A Check runs a command, such as your tests, and follows its pass or fail arrow.' }),
         h('li', { text: 'A Knowledge node holds files and rules every agent reads, such as your team\'s rules and limits. It needs no arrows.' })),
     ];
@@ -744,6 +770,7 @@
       const providerBox = h('select', { id: 'f-provider', onchange: (ev) => {
         n.provider = ev.target.value;
         n.model = null;
+        if (n.provider !== 'claude') delete n.lean;
         if (!CHAT_APIS.includes(n.provider)) delete n.can_write;
         if (!KEY_NAMES[n.provider]) delete n.auth;
         if (n.provider !== 'openai-compatible') delete n.key;
@@ -822,6 +849,7 @@
       const help = {
         human: 'The goal starts here. Draw arrows from this node to the agents that start; two or more start in parallel.',
         choose: 'Waits for the parallel branches that reach it and asks you which result to keep. The kept result\'s files are written into the folder, and the run goes on along this node\'s arrows.',
+        combine: 'Waits for the parallel branches that reach it and puts everything they changed together in the folder, for agents that do different parts. What comes next gets every branch\'s result. If two branches changed the same lines, both versions are kept and the next agent is told to settle it.',
         output: 'The run ends when work reaches this node. If parallel branches reach it, you choose one first.',
       }[n.type];
       parts.push(h('p', { class: 'help', text: help }));
@@ -876,7 +904,7 @@
     }
     const others = parallelCount(e.from);
     if (!e.label && others > 1) {
-      parts.push(h('p', { class: 'help', text: `${e.from} sends to ${others} nodes at once. They work in parallel, each in its own copy of the folder, and a Choose or Output node lets you keep one result.` }));
+      parts.push(h('p', { class: 'help', text: `${e.from} sends to ${others} nodes at once. They work in parallel, each in its own copy of the folder, and a Choose or Output node lets you keep one result, or a Combine node puts them together.` }));
     }
     parts.push(h('button', { class: 'danger', onclick: removeSelected, text: 'Delete arrow' }));
     return parts;
@@ -925,6 +953,7 @@
       add('agent', '+ Agent', 'A model with one task'),
       add('check', '+ Check', 'Runs a command, such as your tests: pass or fail'),
       add('choose', '+ Choose', 'You keep the best of the parallel results'),
+      add('combine', '+ Combine', 'Puts the work of agents in parallel together'),
       add('output', '+ Output', 'The end of the run'),
       add('knowledge', '+ Knowledge', 'Files and rules every agent reads: your rules, limits and facts'),
       h('span', { id: 'notice', class: 'notice', text: notice }),
@@ -996,6 +1025,10 @@
       say(`Every agent will read ${added.length === 1 ? added[0] : `${added.length} more files`}.`);
       commit();
       renderAll();
+    } else if (m.type === 'level') {
+      switching = false;
+      say(m.text || '');
+      renderInspector();
     } else if (m.type === 'problems') {
       problems = m.problems;
       renderProblems();

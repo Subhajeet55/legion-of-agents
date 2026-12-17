@@ -78,6 +78,13 @@ function modelLabel(model) {
   return ['opus', 'sonnet', 'haiku', 'fable'].includes(m) ? m[0].toUpperCase() + m.slice(1) : m;
 }
 
+/** Who uses which model in a ready-made team at a level, grouped by model: "Opus: lead, qa · gpt-6.3-astra: …". */
+function teamModels(agents, level) {
+  const by = new Map();
+  for (const a of agents) by.set(a[level], (by.get(a[level]) || []).concat(a.id));
+  return [...by].map(([model, ids]) => `${model}: ${ids.join(', ')}`).join(' · ');
+}
+
 /** The model each provider uses for a seat with no model set: its CLI's settings, else the model Legion saw it use
  *  last (~/.legion/models.json). Same order as default_model in providers.py. */
 function knownDefaults(env = process.env, home = os.homedir()) {
@@ -323,7 +330,7 @@ function isGistLink(text) {
 
 module.exports = {
   HUMAN, legionHome, runsDir, cliCandidates, readJson, parseChat, readRun, listRuns, runState, seatSpec,
-  modelLabel, knownDefaults, seatModels, seatModelText,
+  modelLabel, teamModels, knownDefaults, seatModels, seatModelText,
   defaultRoles, uniqueName, seatNameError, suggestProvider, shorten, toTerminal, isInside, dirSize, humanSize,
   isKeyName, varNames, isGistLink, unansweredMessage, knowledgePath,
 };

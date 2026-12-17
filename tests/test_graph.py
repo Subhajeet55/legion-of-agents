@@ -74,6 +74,9 @@ class Validation(unittest.TestCase):
         self.assertIn('"pass" or "fail"', errs([h, a, {"id": "t", "type": "check", "command": "x"}, out],
                                                [e("human", "a"), e("a", "t"), e("t", "end", "ok")]))
         self.assertIn("no path leads", errs([h, a, out], [e("human", "a")]))
+        join = {"id": "j", "type": "combine"}
+        self.assertIn("a combine node needs an arrow", errs([h, a, join, out], [e("human", "a"), e("a", "j"), e("a", "end")]))
+        self.assertIn("have no label", errs([h, a, join, out], [e("human", "a"), e("a", "j"), e("j", "end", "ok")]))
         self.assertIn("lowercase", errs([h, dict(a, id="Bad Id"), out], [e("human", "Bad Id")]))
         warnings = graph.problems({"nodes": [h, a, dict(a, id="b"), out], "edges": [e("human", "a"), e("a", "end")]})[1]
         self.assertEqual(warnings, ["b has no arrow out, so its work stops there", "b cannot be reached from the human node"])
@@ -291,6 +294,70 @@ class GraphRuns(TempHome):
         kept = [m for m in msgs if m["from"] == "system" and "You kept the result from b" in m["content"]]
         self.assertEqual(len(kept), 1)
         self.assertEqual(msgs[-1]["status"], "done")
+
+    def test_combine_puts_the_work_of_parallel_agents_together(self):
+        prompts = {"p": [], "f": [], "b": [], "t": []}
+        verdicts = iter([reply("front", content="the button is dead"), reply("end", content="all good")])
+        page = "title\n\n\n\nfooter\n"
+
+        def respond(body):
+            prompts[body["model"]].append(body["messages"][0]["content"])
+            if body["model"] == "p":
+                return reply(content="front: the page; back: the api")
+            if body["model"] == "f":
+                files = {"page.html": "fixed\n"} if len(prompts["f"]) > 1 else \
+                    {"page.html": "a page", "shared.txt": page.replace("title", "new title"), "config.txt": "front's"}
+                return reply(content="built the page", files=files)
+            if body["model"] == "b":
+                return reply(content="built the api", files={"api.py": "api", "shared.txt": page.replace("footer", "new footer"),
+                                                             "config.txt": "back's"})
+            return next(verdicts)
+        url = self.serve(respond)
+        project = Path(self.home) / "project"
+        project.mkdir()
+        (project / "shared.txt").write_bytes(page.encode())
+        (project / "config.txt").write_text("original")
+        g = make_graph(url, [agent("lead", "p", sends="all"), agent("front", "f"), agent("back", "b"),
+                             {"id": "join", "type": "combine"}, agent("tester", "t"), {"id": "end", "type": "output"}],
+                       [e("human", "lead"), e("lead", "front"), e("lead", "back"), e("front", "join"), e("back", "join"),
+                        e("join", "tester"), e("tester", "front"), e("tester", "end")])
+        self.assertEqual(graph.problems(g), ([], []))
+        run_dir = graph.create_graph_run("a site", g, workspace=project)
+        self.assertEqual(run(run_dir), "finished")
+
+        # Everyone's files are in the folder. Changes in different places are merged; a clash keeps both versions.
+        self.assertEqual((project / "api.py").read_text(), "api")
+        self.assertEqual((project / "shared.txt").read_bytes().split(), page.replace("title", "new title").replace(
+            "footer", "new footer").encode().split())
+        self.assertEqual((project / "config.txt").read_text(), "front's")
+        self.assertEqual((project / "config.txt.from-back").read_text(), "back's")
+        self.assertIn("other agents are doing other parts", prompts["f"][0])
+        tester = prompts["t"][0]
+        for text in ("built the page", "built the api", "merged: shared.txt", "CLASH in config.txt: it has front's version",
+                     "back's is in config.txt.from-back"):
+            self.assertIn(text, tester)
+
+        # Sent back for a fix, an agent works in the one folder, and its result passes straight through.
+        self.assertIn("the button is dead", prompts["f"][1])
+        self.assertEqual((project / "page.html").read_text(), "fixed\n")
+        self.assertEqual((len(prompts["f"]), len(prompts["b"]), len(prompts["t"])), (2, 1, 2))
+
+    def test_combine_keeps_a_change_over_a_deletion(self):
+        base = Path(self.home)
+        parent, one, two = base / "parent", base / "one", base / "two"
+        for d in (parent, one, two):
+            d.mkdir()
+        for name in ("both.txt", "gone.txt", "edited.txt", "same.txt"):
+            (parent / name).write_text("old")
+        (two / "gone.txt").write_text("old")      # one deletes it, two leaves it alone
+        (one / "edited.txt").write_text("new")    # one edits it, two deletes it
+        for d in (one, two):
+            (d / "same.txt").write_text("old")
+        given = ["both.txt", "gone.txt", "edited.txt", "same.txt"]
+        counts, merged, clashes = graph.combine_folders(parent, [("one", one, given), ("two", two, given)])
+        self.assertEqual((counts, merged, clashes), ({"one": 3, "two": 2}, [], []))
+        self.assertEqual(sorted(p.name for p in parent.iterdir()), ["edited.txt", "same.txt"])
+        self.assertEqual((parent / "edited.txt").read_text(), "new")
 
     def test_a_lead_hands_out_work_and_gets_the_reports_back(self):
         lead_says = iter([reply("builder", content="Build add(a, b) in calc.py"),

@@ -1,0 +1,107 @@
+{
+  "legion_graph": 1,
+  "name": "Data team",
+  "description": "Builds a data pipeline with tests, answers the question with it, and has the numbers worked out a second time.",
+  "settings": {
+    "max_turns": 18,
+    "max_parallel": 3
+  },
+  "nodes": [
+    {
+      "id": "human",
+      "type": "human",
+      "x": 40,
+      "y": 148
+    },
+    {
+      "id": "lead",
+      "type": "agent",
+      "job": "lead",
+      "task": "Analytics lead. Turn the goal into the exact questions to answer, and define every measure in words: what is counted, over which period, what is left out. Look at the data that is there. Plan the tables from raw data to answer, and what one row means in each. Do not do the team's work yourself.",
+      "context": "inputs",
+      "x": 230,
+      "y": 120
+    },
+    {
+      "id": "engineer",
+      "type": "agent",
+      "job": "data",
+      "task": "Data engineer. Build the pipeline in the plan, so that one command makes everything again from the raw data. Keep the raw data as it is. Use the project's own tools; with none, use DuckDB and plain SQL or Python. Add tests for keys, missing values, allowed values and row counts, and make the pipeline stop when one fails.",
+      "context": "inputs",
+      "tools": [
+        "https://github.com/dbt-labs/dbt-agent-skills/tree/b8facde20b7a92c40ce3e6b86b71c4b92aa44040/skills/dbt/skills/using-dbt-for-analytics-engineering",
+        "https://github.com/duckdb/duckdb-skills/tree/44dfbbb414e54187964a2212eae28495f6ae21d9/skills/read-file"
+      ],
+      "x": 500,
+      "y": 120
+    },
+    {
+      "id": "analyst",
+      "type": "agent",
+      "job": "data",
+      "task": "Data analyst. Answer each question from the pipeline's tables. Write a short report: the answer first, then the numbers, then a chart where it helps. Keep the queries next to it, so that every number can be traced. Say how sure you are, and what the data cannot tell. Do not claim a cause from a correlation.",
+      "context": "inputs",
+      "tools": [
+        "https://github.com/K-Dense-AI/scientific-agent-skills/tree/157fc7be3a4b6784821be0b58fa19d69b26990e0/skills/statistical-analysis",
+        "https://github.com/openai/skills/tree/49f948faa9258a0c61caceaf225e179651397431/skills/.curated/jupyter-notebook"
+      ],
+      "x": 770,
+      "y": 120
+    },
+    {
+      "id": "checker",
+      "type": "agent",
+      "job": "checker",
+      "variant": {
+        "best": 1,
+        "saver": 2
+      },
+      "task": "Checker. Work out the main numbers again from the raw data, in your own way, and compare them with the report. Run the pipeline from scratch, and its tests. Look for double counting in joins, wrong time zones, dropped rows and charts that mislead. Approve only when your numbers agree.",
+      "context": "full",
+      "tools": [
+        "https://github.com/dbt-labs/dbt-agent-skills/tree/b8facde20b7a92c40ce3e6b86b71c4b92aa44040/skills/dbt/skills/adding-dbt-unit-test"
+      ],
+      "x": 1120,
+      "y": 120
+    },
+    {
+      "id": "output",
+      "type": "output",
+      "x": 1460,
+      "y": 146
+    }
+  ],
+  "edges": [
+    {
+      "from": "human",
+      "to": "lead"
+    },
+    {
+      "from": "lead",
+      "to": "engineer"
+    },
+    {
+      "from": "engineer",
+      "to": "analyst"
+    },
+    {
+      "from": "analyst",
+      "to": "checker"
+    },
+    {
+      "from": "checker",
+      "to": "engineer",
+      "label": "pipeline needs work"
+    },
+    {
+      "from": "checker",
+      "to": "analyst",
+      "label": "report needs work"
+    },
+    {
+      "from": "checker",
+      "to": "output",
+      "label": "approved"
+    }
+  ]
+}

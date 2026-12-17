@@ -1,6 +1,7 @@
 """An agent that cannot run a command asks the human; the orchestrator runs it only if the human allows it."""
 import io
 import json
+import os
 import subprocess
 import sys
 from contextlib import redirect_stdout
@@ -62,6 +63,18 @@ class AskedCommands(TempHome):
         self.assertFalse(core.can_ask(providers.resolve({"provider": "codex", "access": "basic"})))
         self.assertTrue(core.can_ask(providers.resolve({"provider": "codex"})))  # its own review may refuse a command
         self.assertIn('"ask_to_run"', providers.limits_note(providers.resolve({"provider": "gemini"})))
+
+    def test_programs_an_agent_installed_in_the_project_come_first(self):
+        folder = Path(self.home) / "project"
+        bins = folder / ".venv" / ("Scripts" if os.name == "nt" else "bin")
+        bins.mkdir(parents=True)
+        tool = bins / ("legion-tool.cmd" if os.name == "nt" else "legion-tool")
+        tool.write_text("@echo from the project\n" if os.name == "nt" else "#!/bin/sh\necho from the project\n")
+        tool.chmod(0o755)
+        self.assertEqual([x.strip() if isinstance(x, str) else x for x in core.run_asked("legion-tool", folder, 60)],
+                         [0, "from the project"])
+        ok, out = core.run_check("legion-tool", folder, 60)
+        self.assertEqual((ok, out.strip()), (True, "from the project"))
 
     def test_run_asked_runs_in_the_folder_without_a_shell(self):
         folder = Path(self.home) / "f"
