@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.1 (not released yet)
+## 0.1.1 (2026-12-18)
 
 - VS Code no longer underlines **Combine** nodes as an error in a graph file. It also describes the newer settings there: `job`, `access`, `effort`, `lean` and `level`.
 - A shorter README with a demo. The details moved to pages in `docs/`.

@@ -2,7 +2,7 @@
   "name": "legion-of-agents",
   "displayName": "Legion of Agents",
   "description": "Let Claude, Codex, Gemini and open models work on one goal together, with no human relaying messages. Draw how they work together as a graph. A front end for the legion command-line tool.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publisher": "legion-of-agents",
   "license": "Apache-2.0",
   "repository": {
