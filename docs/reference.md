@@ -2,6 +2,22 @@
 
 The command line, the config file, and how a run works.
 
+## Your own team in a terminal
+
+Without a graph, a team is a list of seats, and each agent picks who goes next.
+
+```
+legion providers          # which LLMs are installed and signed in, and how to set up the rest
+legion setup              # choose how many models work together and which LLM each one is
+legion start "your goal" --check "python -m pytest -q"
+```
+
+`setup` asks how many seats you want (2 to 8), then for each seat: the provider, the model (it lists them), the role and a name. It saves the team to `~/.legion/config.json`, and every `start` uses it.
+
+The check command is how a run ends: when an agent says the goal is met, the watcher runs the check in the shared folder. If it passes, the run is finished. If it fails, the output goes back to that agent and the work goes on.
+
+By default each run gets a new empty folder. To have the agents work on a project you already have, add `--here` (the current folder) or `--workspace PATH`. They change files there without asking, so commit your work first.
+
 ## Choosing seats on the command line
 
 Skip the saved team for one run with `--seat`, once per seat, in turn order:

@@ -2,7 +2,9 @@
 
 **Draw a team of AI agents as a graph in VS Code. Claude, Codex, Gemini and GitHub Copilot do the work together, signed in with the subscriptions you already have.**
 
-![The team editor: a lead with arrows to a builder, a tester and the output](https://raw.githubusercontent.com/Subhajeet55/legion-of-agents/main/docs/tutorial/step4-graph.png)
+![Picking the software team, its graph, typing a goal, the agents working in turn, and the focus timer they built](https://raw.githubusercontent.com/Subhajeet55/legion-of-agents/main/docs/images/demo.gif)
+
+*A real run of the lower-cost software team, sped up from 22 minutes. The tester (Gemini) found that the backend's tests failed on Python 3.10 and sent them back to the backend agent (Codex), which fixed them.*
 
 - **Start with a ready-made team.** Nine teams for software, mobile, AI apps, machine learning, data, DevOps, security and research. Each job has a model chosen from public tests, in a best-results and a lower-cost version.
 - **You decide where each result goes.** Arrows hand work on, send it back for changes, or split it between agents that work in parallel in their own copies of the folder.
